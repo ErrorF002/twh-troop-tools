@@ -128,17 +128,27 @@ function fmtDate(d) {
 // Nicknames in quotes and parentheticals: "Martz, Abigail \"Abby\"" -> "Martz, Abigail".
 function stripNickname(n) {
   return String(n || "")
-    .replace(/\s*["“][^"”]*["”]\s*/g, " ")
+    .replace(/\s*["“”'‘’][^"“”'‘’]*["“”'‘’]\s*/g, " ")
     .replace(/\s*\([^)]*\)\s*/g, " ")
     .replace(/\s+/g, " ")
     .trim();
 }
 
 // Canonical key for matching a scout across two TWH exports (merit-badge
-// history vs. leadership report): drop nickname, middle initial and suffix,
-// case-fold. "Nelson, Helgi III" and "Nelson, Helgi" both -> "nelson, helgi".
+// history vs. leadership report). Drop the TWH "*" prefix (no-email flag),
+// nicknames, middle initial and suffix; normalise the "Last, First" comma
+// and case. "*Nelson, Helgi III" and "Nelson,Helgi" both -> "nelson, first".
 function matchKey(name) {
-  return normalizeName(stripNickname(name)).toLowerCase().replace(/\s+/g, " ").trim();
+  let n = String(name || "")
+    .replace(/^[\s*]+/, "")                 // TWH inactive/no-email "*" prefix
+    .replace(/ /g, " ");               // non-breaking spaces
+  n = normalizeName(stripNickname(n));
+  return n
+    .toLowerCase()
+    .replace(/\s*,\s*/, ", ")               // "last,first" / "last ,  first" -> "last, first"
+    .replace(/[.]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 // Read a value from a row by trying several header spellings (case-insensitive,
@@ -199,7 +209,9 @@ function processData(csvPath, onlyStarted) {
   const scoutBadges = new Map();
 
   rows.forEach(r => {
-    const scout    = (r["Scout"] || "").trim();
+    // Drop TWH's leading "*" (no-email / inactive flag) so it doesn't leak
+    // into the displayed name or throw off the Life-Scout name match.
+    const scout    = (r["Scout"] || "").trim().replace(/^\*\s*/, "");
     const rawBadge = (r["Merit Badge"] || "").trim();
     const badge    = cleanName(rawBadge);
     const earned   = parseDate(r["Earned"]);
@@ -312,7 +324,7 @@ function processLeadership(porPath) {
   const scouts = rows
     .filter(r => pickCol(r, ["Next Rank", "Rank"]).trim().toLowerCase() === "eagle")
     .map(r => {
-      const rawName = pickCol(r, ["Scout", "Name", "Scout Name"]).trim();
+      const rawName = pickCol(r, ["Scout", "Name", "Scout Name"]).trim().replace(/^\*\s*/, "");
       const earned  = num(pickCol(r, ["Leadership Days Earned", "Days Earned"]));
       const needed  = num(pickCol(r, ["Leadership Days Needed", "Days Needed"]));
       const position = pickCol(r, ["Current Position", "Current Leadership Position", "Position"]).trim();
@@ -357,7 +369,13 @@ function buildHTML(data, por, dateStr, troopName) {
   const DKBL  = "#0B3D6B";
 
   const lifeKeys = (por && por.lifeKeys) || new Set();
+  const matrixKeys = new Set(data.scouts.map(s => matchKey(s.sortKey)));
   const anyLifeInMatrix = data.scouts.some(s => lifeKeys.has(matchKey(s.sortKey)));
+  // Life Scouts named in the leadership report that didn't line up with any
+  // matrix row — a name-format mismatch between the two exports, or the scout
+  // simply has no merit badges recorded.
+  const unmatchedLife = ((por && por.scouts) || [])
+    .filter(ls => !matrixKeys.has(matchKey(ls.sortKey)));
 
   const matrixRows = data.scouts.map(s => {
     const cells = s.categories.map(c => {
@@ -648,6 +666,7 @@ function buildHTML(data, por, dateStr, troopName) {
     <tbody>${matrixRows}</tbody>
   </table>
 </div>
+${unmatchedLife.length ? `<p class="note" style="color:#C0392B">${unmatchedLife.length} Life Scout${unmatchedLife.length === 1 ? "" : "s"} from the leadership report ${unmatchedLife.length === 1 ? "was" : "were"} not matched to a row above — the name differs between the two TroopWebHost exports, or the scout has no merit badges on file: ${esc(unmatchedLife.map(s => s.name + (s.patrol ? ` (${s.patrol})` : "")).join(", "))}.</p>` : ""}
 </div>
 
 <h2>Missing Required Badges by Scout (${needsWork.length})</h2>
@@ -788,4 +807,6 @@ async function generate(inputs, outputDir, options = {}) {
   return output;
 }
 
-module.exports = { manifest, generate };
+// matchKey is exported for scripts/dev/check_name_match.js so the diagnostic
+// stays byte-for-byte consistent with the report's own name matching.
+module.exports = { manifest, generate, matchKey };
