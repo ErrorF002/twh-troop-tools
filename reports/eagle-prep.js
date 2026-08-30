@@ -557,12 +557,27 @@ function buildHTML(data, por, dateStr, troopName) {
   .report-footer { text-align: center; font-size: 0.8rem; color: #9A7E4E;
     margin-top: 2rem; padding-top: 1rem; border-top: 1px solid #D7CDB5; }
   @media print {
-    body { background: #fff; padding: 1rem; }
+    body { background: #fff; padding: 0.5rem; }
     .report-header { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-    .section { break-inside: avoid; }
+    .section { break-inside: avoid; overflow: visible; }
     .copy-aside { display: none; }
     h2 { break-after: avoid; }
     .note { break-after: avoid; }
+
+    /* Eagle Merit Badge Matrix has 17 columns — the PDF renderer clips rather
+       than scales, so fix the layout to a width that fits Letter landscape.
+       Let a long roster flow across pages (thead repeats) instead of clipping. */
+    .matrix-section { overflow: visible; padding: 0.5rem; break-inside: auto; }
+    .matrix-table { table-layout: fixed; font-size: 0.55rem; }
+    .matrix-table tr { break-inside: avoid; }
+    .matrix-table col.c-scout { width: 74px; }
+    .matrix-table col.c-cat   { width: 50px; }
+    .matrix-table col.c-num   { width: 40px; }
+    .matrix-table thead th { font-size: 0.5rem; white-space: normal;
+      padding: 2px 1px; letter-spacing: 0; line-height: 1.12; }
+    .matrix-table tbody td { padding: 2px 1px; }
+    .matrix-table .scout-name { white-space: normal; word-break: break-word; }
+    .matrix-table .cell-yes, .matrix-table .cell-no { font-size: 0.62rem; }
   }
 </style>
 </head>
@@ -589,8 +604,13 @@ function buildHTML(data, por, dateStr, troopName) {
   <span><span class="k">Electives:</span> 8 needed of the Scout's choosing</span>
   <span><span class="k">Total for Eagle:</span> 21 merit badges</span>
 </div>
-<div class="section">
-  <table>
+<div class="section matrix-section">
+  <table class="matrix-table">
+    <colgroup>
+      <col class="c-scout" />
+      ${EAGLE_CATEGORIES.map(() => `<col class="c-cat" />`).join("")}
+      <col class="c-num" /><col class="c-num" /><col class="c-num" />
+    </colgroup>
     <thead><tr>
       <th>Scout</th>
       ${headerCells}
