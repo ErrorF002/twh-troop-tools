@@ -19,7 +19,7 @@ const fs   = require("fs");
 const path = require("path");
 const { parseCSV } = require("../shared/csv-parser");
 const { parseDate, todayLong } = require("../shared/dates");
-const { formatDisplayName } = require("../shared/name-normalize");
+const { formatDisplayName, normalizeName } = require("../shared/name-normalize");
 
 // ═══════════════════════════════ MANIFEST ════════════════════════════════
 const manifest = {
@@ -132,6 +132,13 @@ function stripNickname(n) {
     .replace(/\s*\([^)]*\)\s*/g, " ")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+// Canonical key for matching a scout across two TWH exports (merit-badge
+// history vs. leadership report): drop nickname, middle initial and suffix,
+// case-fold. "Nelson, Helgi III" and "Nelson, Helgi" both -> "nelson, helgi".
+function matchKey(name) {
+  return normalizeName(stripNickname(name)).toLowerCase().replace(/\s+/g, " ").trim();
 }
 
 // Read a value from a row by trying several header spellings (case-insensitive,
@@ -282,7 +289,7 @@ function processData(csvPath, onlyStarted) {
 function processLeadership(porPath) {
   const empty = {
     hasData: false, parseLooksWrong: false, rawRowCount: 0, headers: [],
-    scouts: [], lifeCount: 0, metCount: 0,
+    scouts: [], lifeCount: 0, metCount: 0, lifeKeys: new Set(),
   };
   if (!porPath || !fs.existsSync(porPath)) return empty;
 
@@ -337,6 +344,7 @@ function processLeadership(porPath) {
     scouts,
     lifeCount: scouts.length,
     metCount: scouts.filter(s => s.met).length,
+    lifeKeys: new Set(scouts.map(s => matchKey(s.sortKey))),
   };
 }
 
@@ -347,6 +355,9 @@ function buildHTML(data, por, dateStr, troopName) {
   const RED   = "#C0392B";
   const GOLD  = "#9A7E4E";
   const DKBL  = "#0B3D6B";
+
+  const lifeKeys = (por && por.lifeKeys) || new Set();
+  const anyLifeInMatrix = data.scouts.some(s => lifeKeys.has(matchKey(s.sortKey)));
 
   const matrixRows = data.scouts.map(s => {
     const cells = s.categories.map(c => {
@@ -360,9 +371,10 @@ function buildHTML(data, por, dateStr, troopName) {
 
     const reqColor = s.requiredCount === REQUIRED_TOTAL ? GREEN : s.requiredCount >= REQUIRED_TOTAL - 2 ? GOLD : RED;
     const totColor = s.totalBadges >= EAGLE_TOTAL ? DKBL : s.totalBadges >= EAGLE_TOTAL - 4 ? GOLD : "#4A5568";
+    const isLife = lifeKeys.has(matchKey(s.sortKey));
 
-    return `<tr>
-      <td class="scout-name">${esc(s.name)}</td>
+    return `<tr${isLife ? ' class="life"' : ""}>
+      <td class="scout-name">${esc(s.name)}${isLife ? ' <span class="life-tag">LIFE</span>' : ""}</td>
       ${cells}
       <td class="num-col" style="color:${reqColor};font-weight:700">${s.requiredCount}/${REQUIRED_TOTAL}</td>
       <td class="num-col">${s.electiveCount}</td>
@@ -549,6 +561,13 @@ function buildHTML(data, por, dateStr, troopName) {
   .cell-yes, .cell-no { text-align: center; font-weight: 700; cursor: default; }
   .cell-yes { color: #3A4F2A; }
   .cell-no { color: #C0392B; }
+  /* Life Scouts stand out in the matrix */
+  tbody tr.life, tbody tr.life:nth-child(even) { background: #FBF1D9; }
+  tbody tr.life:hover { background: #F6E7BE; }
+  tbody tr.life .scout-name { box-shadow: inset 3px 0 0 #B8860B; }
+  .life-tag { display: inline-block; margin-left: 0.35rem; padding: 0 0.3rem;
+    border-radius: 3px; background: #B8860B; color: #fff; font-size: 0.6rem;
+    font-weight: 800; letter-spacing: 0.5px; vertical-align: 1px; }
   .muted { color: #7A8494; font-size: 0.92em; font-style: italic; }
   .por-pill { display: inline-block; padding: 0.12rem 0.5rem; border-radius: 999px;
     font-size: 0.72rem; font-weight: 700; white-space: nowrap; }
@@ -606,7 +625,7 @@ function buildHTML(data, por, dateStr, troopName) {
 
 <div class="matrix-page">
 <h2>Eagle Merit Badge Matrix</h2>
-<p class="note">✓ = earned (hover for badge name and date) &nbsp;•&nbsp; ✗ = not yet earned. Sorted by required badges earned, then total badges.</p>
+<p class="note">✓ = earned (hover for badge name and date) &nbsp;•&nbsp; ✗ = not yet earned. Sorted by required badges earned, then total badges.${anyLifeInMatrix ? ` &nbsp;•&nbsp; <span class="life-tag">LIFE</span> row = current Life Scout (from the Leadership Rank Requirement Status report).` : ""}</p>
 <div class="legend">
   <span><span class="k">Required:</span> 13 categories, current since Feb. 27, 2026 (Citizenship in Society discontinued)</span>
   <span><span class="k">Electives:</span> 8 needed of the Scout's choosing</span>
