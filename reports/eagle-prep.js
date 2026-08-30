@@ -557,6 +557,13 @@ function buildHTML(data, por, dateStr, troopName) {
   .report-footer { text-align: center; font-size: 0.8rem; color: #9A7E4E;
     margin-top: 2rem; padding-top: 1rem; border-top: 1px solid #D7CDB5; }
   @media print {
+    /* Portrait for the report as a whole; the 17-column Eagle Merit Badge
+       Matrix gets its own landscape page(s). Needs preferCSSPageSize in the
+       PDF renderer (see buildPDF). */
+    @page          { size: Letter portrait;  margin: 0.55in 0.5in; }
+    @page matrix   { size: Letter landscape; margin: 0.45in; }
+    .matrix-page   { page: matrix; break-before: page; break-after: page; }
+
     body { background: #fff; padding: 0.5rem; }
     .report-header { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
     .section { break-inside: avoid; overflow: visible; }
@@ -597,6 +604,7 @@ function buildHTML(data, por, dateStr, troopName) {
   <div class="stat"><div class="stat-n">${por.metCount}/${por.lifeCount}</div><div class="stat-l">Met 6-mo position of responsibility</div></div>` : ""}
 </div>
 
+<div class="matrix-page">
 <h2>Eagle Merit Badge Matrix</h2>
 <p class="note">✓ = earned (hover for badge name and date) &nbsp;•&nbsp; ✗ = not yet earned. Sorted by required badges earned, then total badges.</p>
 <div class="legend">
@@ -620,6 +628,7 @@ function buildHTML(data, por, dateStr, troopName) {
     </tr></thead>
     <tbody>${matrixRows}</tbody>
   </table>
+</div>
 </div>
 
 <h2>Missing Required Badges by Scout (${needsWork.length})</h2>
@@ -692,9 +701,11 @@ async function buildPDF(htmlPath) {
     const page = await browser.newPage();
     await page.goto(`file://${htmlPath}`, { waitUntil: "domcontentloaded" });
     const pdfPath = htmlPath.replace(/\.html$/, ".pdf");
+    // Page size/orientation and margins come from the stylesheet's @page rules
+    // (portrait overall, a named landscape page for the merit-badge matrix).
     await page.pdf({
-      path: pdfPath, format: "Letter", landscape: true,
-      margin: { top: "0.6in", bottom: "0.6in", left: "0.5in", right: "0.5in" },
+      path: pdfPath,
+      preferCSSPageSize: true,
       printBackground: true,
     });
     return pdfPath;
