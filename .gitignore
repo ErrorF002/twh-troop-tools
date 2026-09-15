@@ -5,6 +5,8 @@ dist/
 *.pptx
 *.pdf
 *.vcf
+*.xls
+*.xlsx
 .DS_Store
 .claude/
 settings.json

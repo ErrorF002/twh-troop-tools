@@ -80,6 +80,26 @@ function rankAbbrev(rank) {
   return r;
 }
 
+// A scout can hold multiple positions at once (e.g. "Assistant Patrol
+// Leader, Historian") - the Leadership field lists them comma-separated.
+function leadershipRoles(leadership) {
+  return (leadership || "").split(",").map(s => s.trim()).filter(Boolean);
+}
+
+// Patrol Leader sorts first, Assistant Patrol Leader second, within a patrol.
+function leadershipAbbrev(leadership) {
+  const roles = leadershipRoles(leadership);
+  if (roles.includes("Patrol Leader")) return "PL";
+  if (roles.includes("Assistant Patrol Leader")) return "APL";
+  return "";
+}
+function leadershipSortRank(leadership) {
+  const roles = leadershipRoles(leadership);
+  if (roles.includes("Patrol Leader")) return 0;
+  if (roles.includes("Assistant Patrol Leader")) return 1;
+  return 2;
+}
+
 function mean(arr) {
   if (!arr.length) return 0;
   return arr.reduce((s, v) => s + v, 0) / arr.length;
@@ -119,6 +139,7 @@ function loadRoster(rosterPath) {
       const firstName = (r["FIrst Name"] || r["First Name"] || "").trim();
       const lastName  = (r["Last Name"] || "").trim();
       const rank      = (r["Rank"] || "").trim();
+      const leadership = (r["Leadership"] || "").trim();
       const gender    = (r["Registered Gender"] || "M").trim().toUpperCase();
       let age = parseInt(r["Age"] || "", 10);
       if (isNaN(age)) {
@@ -145,6 +166,7 @@ function loadRoster(rosterPath) {
         age,
         patrol,
         gender,
+        leadership,
       };
     });
 }
@@ -167,7 +189,9 @@ function buildPatrols(scouts, aw, rw) {
     const gender      = femaleCount > members.length / 2 ? "F" : "M";
     // New scout patrol: every member has No Rank
     const isNewScout  = members.every(s => s.rankNum === 0);
-    const sorted      = members.slice().sort((a, b) => a.lastName.localeCompare(b.lastName));
+    const sorted      = members.slice().sort((a, b) =>
+      leadershipSortRank(a.leadership) - leadershipSortRank(b.leadership)
+      || a.lastName.localeCompare(b.lastName));
     patrols.push({ name, scouts: sorted, gender, isNewScout, metrics: metrics(sorted, aw, rw) });
   }
 
@@ -541,13 +565,18 @@ function buildHTML(patrols, suggestions, unassignedResults, mergeResults, dateSt
   function patrolCard(p) {
     const color     = patrolStatusColor(p);
     const scoreFlag = p.metrics.score > highVarThreshold ? " !" : "";
-    const rows      = p.scouts.map(s => `
-      <tr>
+    const rows      = p.scouts.map(s => {
+      const lead = leadershipAbbrev(s.leadership);
+      const name = lead ? `${esc(s.fullName)} (${lead})` : esc(s.fullName);
+      const rowStyle = lead ? ' style="font-weight:700"' : "";
+      return `
+      <tr${rowStyle}>
         <td class="check-cell"><span class="cb"></span></td>
-        <td>${esc(s.fullName)}</td>
+        <td>${name}</td>
         <td>${s.age || "-"}</td>
         <td title="${esc(s.rank || "No Rank")}">${esc(rankAbbrev(s.rank))}</td>
-      </tr>`).join("");
+      </tr>`;
+    }).join("");
     return `
   <div class="patrol-card" style="border-left-color:${color}">
     <div class="patrol-header">

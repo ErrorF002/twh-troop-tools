@@ -26,6 +26,8 @@ The repo is public: `github.com/ErrorF002/twh-troop-tools`. It is **not affiliat
 - **Browser automation:** Playwright (Chromium) - TroopWebHost login/download automation and PDF generation
 - **PPTX generation:** pptxgenjs
 - **PDF slide-deck generation:** pdfkit (used only by `shared/slide-deck.js` - see below)
+- **PDF input parsing:** pdfjs-dist (used only by `shared/pdf-text.js` - see "Vehicle Occupant List" below)
+- **Excel (.xls) input parsing:** xlsx (SheetJS), installed from `cdn.sheetjs.com` rather than npm (used only by `reports/treasurer.js` - see "Treasurer Report" below)
 - **Frontend:** Vanilla HTML/CSS/JS - no framework
 - **Packaging:** `@yao-pkg/pkg` (compiles to a single binary) + Inno Setup 6 (Windows installer) / `hdiutil` (macOS dmg)
 - **Unique IDs:** uuid
@@ -60,17 +62,22 @@ troop-tools/
 │   ├── health.js              Quarterly committee health slide deck (PPTX or landscape PDF)
 │   ├── merit-badges.js        Merit badge analytics (HTML + optional PDF/CSV)
 │   ├── patrol-balance.js      Patrol composition + rebalancing suggestions (HTML)
+│   ├── oa-eligible.js         Active Scouts First Class+ not yet an OA member (HTML + optional PDF/CSV)
 │   ├── audit.js                Roster data-quality audit (HTML), manifest id "roster-audit"
 │   ├── contacts.js            Leader contacts export (Google CSV or VCF)
-│   └── reconciliation.js      my.scouting vs TroopWebHost comparison (HTML + optional PDF/CSV)
+│   ├── reconciliation.js      my.scouting vs TroopWebHost comparison (HTML + optional PDF/CSV)
+│   ├── vehicle-occupants.js   Texas Parks vehicle occupant list from a Calendar event PDF (HTML + optional PDF)
+│   └── treasurer.js           Money-flow Sankey diagrams + dashboard from a transactions export (HTML + optional PDF/CSV)
 ├── shared/
 │   ├── csv-parser.js          Handles quoted fields, BOM, CRLF
 │   ├── name-normalize.js      normalizeName(), formatDisplayName()
 │   ├── dates.js               parseDate() handles both 2-digit and 4-digit years
 │   ├── slide-deck.js          Shared slide-deck abstraction (see below) - write a slide once,
 │   │                           render as PPTX (pptxgenjs) or landscape PDF (pdfkit)
-│   └── pdf-fonts.js           Resolves Arial/Calibri TTFs from the OS's own installed fonts for
-│                               slide-deck.js's PDF backend (never bundled - proprietary fonts)
+│   ├── pdf-fonts.js           Resolves Arial/Calibri TTFs from the OS's own installed fonts for
+│   │                           slide-deck.js's PDF backend (never bundled - proprietary fonts)
+│   └── pdf-text.js            Extracts text + glyph positions from an uploaded PDF (pdfjs-dist) -
+│                               used to parse borderless tables in vehicle-occupants.js's input
 └── twh/
     ├── session.js             Singleton Playwright browser, 30-min inactivity timeout
     ├── login.js               TWH login - handles frameset redirect + popup modal
@@ -88,7 +95,7 @@ TWH is an ASP.NET site with unusual structure. Key facts:
 - **Menu:** Behind a hamburger button (`href="javascript:togglemenu();"`). Categories use `toggleLower('mNN')` to expand - they don't navigate.
 - **Downloads:** Reports are downloaded by navigating directly to URLs of the form `https://www.troopwebhost.org/FormReport.aspx?Menu_Item_ID=XXXXX&Stack=1&ReportFormat=XLS`.
 
-Menu_Item_IDs for TroopWebHost's built-in reports turned out to be **the same across every org**, not troop-specific as originally assumed (confirmed 2026-08-12) - so they're hardcoded directly in `twh/downloads.js`'s `RECIPES` object (`roster: 53747`, `requirements: 46047`, `meritBadges: 52388`), not read from settings. `settings.js` only holds `troopName` and `subdomain` now. If you add a new TroopWebHost recipe, find its ID the same way (run the report manually, read `Menu_Item_ID=` from the URL) and hardcode it in `RECIPES` too.
+Menu_Item_IDs for TroopWebHost's built-in reports turned out to be **the same across every org**, not troop-specific as originally assumed (confirmed 2026-08-12) - so they're hardcoded directly in `twh/downloads.js`'s `RECIPES` object (`roster: 53747`, `requirements: 46047`, `meritBadges: 52388`, `rankRequirementsStatus: 55384`, `transactions: 56896`, `accountBalances: 46058`), not read from settings. `settings.js` only holds `troopName` and `subdomain` now. If you add a new TroopWebHost recipe, find its ID the same way (run the report manually, read `Menu_Item_ID=` from the URL) and hardcode it in `RECIPES` too.
 
 **Download trigger:** `page.goto(url)` throws "Download is starting" - this is expected and must be caught silently. The download event listener must be set up before the navigation.
 
@@ -112,17 +119,25 @@ module.exports = {
         label: "string",
         hint: "string",
         required: true|false,
-        twhReport: "roster"|"requirements"|"meritBadges"|null,  // null = manual upload only
+        twhReport: "roster"|"requirements"|"meritBadges"|"rankRequirementsStatus"|null, // a RECIPES key
+                                                                  // in twh/downloads.js - Refresh Data
+                                                                  // pulls it automatically. null/omitted
+                                                                  // = not TWH-fetchable.
+        cacheKey: "string",   // optional - shares a cache slot without a twhReport recipe (e.g. a
+                               // my.scouting export); gets its own upload slot at the top of the
+                               // dashboard instead of a per-report one. See "Data Refresh & Caching" below.
+        accept: ".csv"|".pdf", // optional file-picker accept filter (only forwarded fields reach the
+                                // browser - see the /api/reports whitelist note below)
       }
     ],
     options: [   // optional - non-file inputs rendered above generate button
       {
         key: "string",
         label: "string",
-        type: "text"|"radio"|"checkbox",
+        type: "text"|"select"|"radio"|"checkbox"|"daterange",
         placeholder: "string",     // for text
-        choices: [{value, label}], // for radio
-        default: value,
+        choices: [{value, label}], // for select/radio
+        default: value,            // not used by daterange - it has no default, blank = all time
         required: true|false,
       }
     ]
@@ -136,6 +151,9 @@ module.exports = {
     htmlPath, htmlFileName,
     pdfPath, pdfFileName,    // optional
     csvPath, csvFileName,    // optional
+    oalmPath, oalmFileName,  // optional - OA Eligible Scouts' OALM Import; server.js labels
+                              // it "Download OALM Import (.xlsx)" specifically, unlike the
+                              // generic "Download PDF"/"Download CSV" labels for the other two
   })
 };
 ```
@@ -143,6 +161,19 @@ module.exports = {
 `options.troopName` is auto-injected by `server.js` from settings before `generate()` is called, unless already provided. Reports should fall back to a generic label (e.g. "BSA Troop") if it's empty, never a specific real troop name.
 
 The server auto-discovers all `.js` files in `reports/`. Adding a new report = drop a file there and restart.
+
+---
+
+## Data Refresh & Caching Architecture
+
+Per-report live-fetch ("Fetch & Generate" / "Partial fetch") was removed in favor of a single dashboard-level refresh, so every report reflects the same moment in time instead of whichever CSV happened to get pulled most recently:
+
+- **Refresh Data** button (top of dashboard) hits `POST /api/cache/pull-all`, which loops every recipe in `twh/downloads.js`'s `RECIPES` and calls `cache.recordPull()` for each. A failure on one recipe doesn't stop the others - the response reports per-recipe success/failure.
+- **`cache.recordPull(cacheKey, path)`** (in `cache.js`) does what `cache.store()` always did (update the "latest copy" used by reports) *plus* archives a dated copy under `history/<YYYY-MM-DD>/<cacheKey>.csv` and bumps a single global last-pull timestamp (`pull-manifest.json`). This is deliberately **not** what manual uploads call - `store()` alone still handles those, so an ad-hoc upload doesn't masquerade as a troop-wide snapshot-in-time or pollute the history archive. The history archive isn't consumed by any report yet - it's laid down now so a future "progress over time" report has data to work with.
+- **Each report card's "Generate from Cache" button** (`POST /api/reports/:id/generate-from-cache`) builds every input straight from the cache, no TroopWebHost traffic at all. It 400s if any required input's cache entry is missing or stale (`cache.isFresh()`), telling the user to Refresh Data.
+- **Manual upload** (`POST /api/reports/:id/generate`) still exists as the fallback with no TWH session needed at all. As of this refactor it also falls back per-input to whatever's cached if a given slot wasn't re-uploaded this time - overriding one input (e.g. a fresher roster) no longer forces re-uploading every other required file too.
+- **Non-TWH sources** (e.g. my.scouting.org exports, which TroopWebHost can't provide) set `cacheKey` on their manifest input *without* a `twhReport`. `collectManualSources()` in `server.js` scans every report's manifest, dedupes by `cacheKey`, and the dashboard renders one upload slot per source at the top of the page (`/api/manual-sources`, `POST /api/cache/manual-upload`) instead of burying it in whichever report card happens to use it - see `reconciliation.js`'s my.scouting input for the pattern.
+- **The `/api/reports` endpoint whitelists which manifest input/option fields reach the browser** (`server.js`'s `inputs:`/`options:` mapping blocks) - adding a new per-input property (like `accept`) does nothing until it's added there too, since the frontend never sees fields the server doesn't forward.
 
 ---
 
@@ -165,9 +196,9 @@ await deck.writePdf(filePath);         // -> pdfkit, landscape, same 10in x 5.62
 
 This is why existing slide-builder functions barely changed when this was introduced: they already called `pres.addSlide()` / `pres.shapes.X` / `slide.addShape()` / `slide.addText()`, and `SlideDeck` mirrors that surface exactly, so only the construction site (`new SlideDeck()` instead of `new pptxgen()`) and the final write step needed to change.
 
-Both reports expose an `outputFormat` manifest option (`radio`, choices `"pptx"`/`"pdf"`, default `"pptx"`) and branch in `generate()`:
+Both reports expose an `outputFormat` manifest option (`radio`, choices `"pptx"`/`"pdf"`, default `"pdf"`) and branch in `generate()`:
 ```js
-const outputFormat = options.outputFormat === "pdf" ? "pdf" : "pptx";
+const outputFormat = options.outputFormat === "pptx" ? "pptx" : "pdf";
 if (outputFormat === "pdf") await deck.writePdf(filePath); else await deck.writePptx(filePath);
 ```
 
@@ -182,6 +213,74 @@ if (outputFormat === "pdf") await deck.writePdf(filePath); else await deck.write
 - pdfkit's own bundled standard-font metrics (`node_modules/pdfkit/js/data/*.afm`, used whenever `PDFDocument` inits its default Helvetica font) aren't picked up by pkg's static analysis - same category of gotcha as `playwright-core/browsers.json` below. Fixed by adding `"node_modules/pdfkit/js/data/**/*"` to `pkg.assets` in `package.json` (the semantically-correct field for non-JS data files, vs. `pkg.scripts` for JS).
 
 Both were caught and fixed via the documented Phase-0-style verification process below (silent-installed the real `.exe` and generated both a PPTX and a PDF through the actual packaged dashboard) - don't skip that step after touching anything font- or pdfkit-related.
+
+---
+
+## Vehicle Occupant List: Parsing a PDF as Input (Hard-Won Knowledge)
+
+`reports/vehicle-occupants.js` is the only report that takes a PDF as input rather than a CSV (a TroopWebHost "Calendar" event export: page 1 is a driver/vehicle table, the following pages are the full attendee roster grouped Scout/Adult). `shared/pdf-text.js` wraps `pdfjs-dist` directly (ESM-only, loaded via dynamic `import()` from CJS - no CJS build exists) rather than a higher-level text-extraction wrapper, because of this:
+
+- **The driver table has no ruling lines**, so there's nothing marking where one column ends and the next begins once the PDF is flattened to linear text - `Total Seats`, `Vehicle`, and `Comment` run together with no delimiter (e.g. a blank Vehicle cell means the Comment text starts where Vehicle would have). The only reliable way to parse it is per-glyph x/y position (`getPageItems`), bucketing items into columns by x-range and into rows by clustering around each `"Lastname,"` anchor in the Driver column.
+- **Column boundaries are calibrated from real x-coordinates in actual exports**, not from the header labels' own x-position - body text is left-anchored well left of where its column header sits (e.g. the Vehicle column's header is at x≈471 but its body text starts at x≈427). The constants live in `DRIVER_COLS` in `reports/vehicle-occupants.js`. If TroopWebHost ever changes this export's layout, these will need recalibrating the same way `twh/downloads.js`'s Menu_Item_IDs did - verified against two independent real exports before shipping, not just one.
+- **The attendee roster (pages 2+) doesn't need position-based parsing** - it's simpler, so linear text + a regex per name row is enough (`Lastname, Firstname [M.] Age? (Yes|No)`). One thing that did bite: when a row's Additional Guests/Telephone cell is blank, the next cell's text glues directly onto "Yes"/"No" with no space (e.g. `"NoDiet:"`), so the regex boundary after Yes/No can't be a strict `\b` word break - it has to be "not immediately followed by a lowercase letter" instead.
+- **Seat-assignment rules** (confirmed with the user, not inferred): distribute attendees into open seats in plain roster order, no patrol/family grouping. Only vehicles whose direction is `"To"` or `"Both"` receive passengers (a `"From"`-only vehicle still gets its own occupant block, just with zero assigned riders, since it isn't the one driving anyone to the park). The state park's "Adults(13+)" bracket is an age cutoff, not a BSA membership category - Scouts 13+ count as adults for occupancy purposes; only the roster's own "Adult" section is exempted from needing an actual age (some adult rows have none). Driver free-text comments (e.g. "5 total seats...matt and i will be taking 2") are deliberately never parsed - too unreliable to safely auto-interpret - so seat math always uses the vehicle's full `Total Seats` minus one for the driver. Any attendee who doesn't fit is surfaced in a "Needs a Ride" section rather than silently dropped.
+- This report's `accept: ".pdf"` manifest field is why it needed adding to the `/api/reports` whitelist in the first place - see "Data Refresh & Caching Architecture" above.
+
+---
+
+## OA Eligible Scouts: OALM Import Template (Hard-Won Knowledge)
+
+`reports/oa-eligible.js`'s **OALM Import** output is a filled-in copy of the user's own **OA_Election_Eligible_Youth_Import_Template.xlsx** (the official BSA/lodge OALMS import file), not something built from scratch - the user's requirement was "do not alter the template, all headers must remain," so `buildOALMWorkbook()` opens the *actual uploaded template* with `xlsx` (the same SheetJS dependency added for the Treasurer Report's Account Balances export - see that section for why it's installed from `cdn.sheetjs.com` rather than npm), reads its real header row off the "Data" sheet, wipes only the data rows (row 1's headers, the "Field Descriptions" reference sheet, column widths - everything else - pass through completely untouched), and writes Scout data back into cells addressed by matching each of *its own* header strings against `scoutTemplateFields()`. Verified against one real template: column widths, the second sheet, and the header row all come back byte-identical to the original after round-tripping a real roster through it, and the data range (`!ref`) is recomputed to the new row count.
+
+- **The template's "Data" sheet is found by name** (`workbook.SheetNames.includes("Data")`), and its per-field header row read dynamically rather than hardcoded to a column position - `TEMPLATE_HEADERS` in `oa-eligible.js` is the same 20-name list observed in the one real template this was built against, used only as a *fallback* (for the PDF, when no template was uploaded) and for `scoutTemplateFields()`'s mapping keys, never as the thing actually written into the .xlsx - the real file's own header row governs that. If a lodge/council template ever adds a column, it comes through blank rather than breaking; if one gets renamed, `TEMPLATE_HEADERS`/`scoutTemplateFields()` need updating to match, same caveat as `DRIVER_COLS` above.
+- **The template file is never bundled with the app** - same reasoning as `pdf-fonts.js` resolving Arial/Calibri from the OS instead of shipping TTFs: this repo is public, and rather than resolve the licensing/staleness question, the user provides their own copy from their council's OALMS. It still has `cacheKey: "oalmTemplate"` (no `twhReport`) so it's cached and doesn't need re-uploading on every generation - a plain manual upload with no cacheKey was the very first version and caused real friction, forcing a fresh upload every single time. But unlike `reconciliation.js`'s my.scouting input (which shares the same "no TWH auto-download" pattern), this one is **not** in the dashboard-wide manual-sources panel - it's scoped to `oa-eligible.js`'s own card via `globalUpload: false` on the input (checked in `collectManualSources()`), since only this one report uses it and the user didn't want it cluttering the top of the dashboard. Upload it once through the report's own manual-upload section and `cache.store()` (called from the same generic per-input caching logic every manual upload already goes through) remembers it from then on, including through **Generate from Cache** - it's `required: false` so the report still works without it at all (HTML view and PDF both have fallback columns), and `generate()` throws a clear error only if `downloadOalm` is checked and nothing's cached yet.
+- **`globalUpload: false` is a new, narrowly-scoped manifest flag** - only `collectManualSources()` checks it, and only this one input sets it. It exists specifically to decouple "this input should be cached across generations" from "this input needs its own slot at the top of every dashboard" - a report-specific cacheable input shouldn't have to choose between re-upload friction and appearing somewhere unrelated reports' users would see it.
+- **Found and fixed a real bug in that global upload slot while wiring this up**: `public/app.js`'s `renderManualSources()` hardcoded `accept=".csv"` on the file input *and* a `file.name.endsWith(".csv")` check in `uploadFile()` - inherited from when my.scouting.org's roster was the only thing that ever used this panel. An `.xlsx` (or the Treasurer Report's `.xls` Account Balances) upload there would silently do nothing at all, no error shown, which is exactly the symptom that surfaced when a user tried to upload the OALM template through it. Fixed by having `collectManualSources()` forward each source's own `accept` field (it already existed on `resolveCacheKey`-eligible inputs, it just wasn't being read here) and `renderManualSources()` use it instead of a hardcoded extension - a wrong-type upload now shows "Please select a .xlsx file" instead of silently doing nothing.
+- **"Scouting Member ID" and "Date Of Birth" need real Excel cell types**, not strings - `TEMPLATE_NUMBER_FIELDS`/`TEMPLATE_DATE_FIELDS` gate `buildOALMWorkbook()` into writing `{t:"n", v:...}` and `{t:"d", v:..., z:"m/d/yy"}` respectively (matching the template's own example row's cell types exactly), everything else as plain strings. Writing a Date as a plain string would still *look* right when opened in Excel but silently fail OALMS's own date-format validation on import.
+- **Both the on-screen HTML view and the mimic-PDF now render all ~20 template columns** (`buildHTML()` and `buildTemplatePDF()` both take a `headers` array computed once in `generate()` - the real uploaded template's own header row when available, else the `TEMPLATE_HEADERS` fallback), rather than the HTML keeping its own separate simplified summary. The HTML table is wrapped in a `.table-scroll { overflow-x: auto }` div with `white-space: nowrap` cells - a browser can just scroll sideways, unlike the PDF, which has no such affordance and instead renders on a landscape **Tabloid-size** page (17in × 11in, wider than Letter) with `table-layout:fixed` + `text-overflow:ellipsis` to keep long values from blowing out the columns; verified with a real 36-Scout roster that the PDF still fits on a single page.
+- **"Scout Email Address" is deliberately always left blank**, and "Parent Email Address" reads from the same `Email`/`Email #2` roster fields this report already used for `parentEmail` before the template existed (see the "no dedicated parent field" note in `loadEligibleScouts()`) - TWH's roster export has no field that reliably distinguishes a Scout's own email from a parent's, and guessing wrong on an official OA import is worse than leaving one field blank. "Scout Mobile Phone Number" and "Home Phone Number" map directly from the roster's own `Cell Phone`/`Home Phone` columns (a more literal reading, since those are per-Scout-row fields rather than shared parent-contact fields like Emergency Contact). Revisit this mapping if a troop's real-world data entry convention turns out to differ.
+- **Phone numbers get normalized** (`normalizePhone()`: strip non-digits, drop a leading "1" if the result is 11 digits) since the template only accepts 10-digit or dashed-10-digit format and TWH data isn't consistently formatted - but this is deliberately conservative: an 11-digit number that *doesn't* start with "1" is left as-is rather than guessed at, since that pattern usually means a genuine data-entry typo in the source roster (found one for real: `"2110-243-5108"`, almost certainly meant `"210-243-5108"` given the family's other numbers share the `210` area code) rather than something this code should try to silently "fix."
+- **Palm ranks map to plain "Eagle"** for the template's "Rank / Award" field (`templateRank()`) - the template's accepted value list is fixed (`First Class, Star, Life, Eagle`, plus Venturing/Sea Scout awards this Scouts-BSA-troop-scoped tool never produces), and "Eagle Palm" etc. aren't among them.
+- **`server.js`'s `generateAndStream()` needed a third labeled-download slot** to support this cleanly - it previously only recognized `result.pdfFileName` ("Download PDF") and `result.csvFileName` (hardcoded "Download CSV" label) for `outputType: "html"` reports. Added `result.oalmFileName` → "Download OALM Import (.xlsx)" rather than reusing the generic `csvFileName` slot, which would have mislabeled the download. `public/app.js`'s result rendering was already generic over the `downloads` array, so no frontend change was needed beyond that.
+
+---
+
+## Advancement Report: Scout Activity & Scouts Needing Attention
+
+`advancement.js` carries two optional/always-on sections beyond its core patrol-by-patrol requirements breakdown, both appended at the end of the deck after the patrol slides:
+
+- **Scout Activity** (optional - needs the `rankStatus` input, a Rank Requirements Status CSV, `twhReport: "rankRequirementsStatus"`). Skipped entirely if not provided, so manual-upload users and a failed auto-fetch both degrade gracefully. Where the core report tracks *uncompleted* requirements, this tracks the most recent `Date Earned` across *every* requirement row per Scout (`readLastActivityDates`) - a signal for "has this Scout done anything toward advancement lately," independent of whether they've completed a whole rank. Flags Scouts (Scout through First Class, plus not-yet-ranked) with no sign-off in 90/180/365 days (`CONFIG.activityThresholds`), cumulative (a 365+ day Scout also counts in the 180+ and 90+ buckets). `"1/1/1900"` is TroopWebHost's null-date sentinel for a blank field in this export, not a real signoff - skipped in `readLastActivityDates` same as a blank date.
+- **Scouts Needing Attention** (always available - only needs the roster CSV, already required). Ported from the Troop Health Report (`reports/health.js` has the same slide, kept there too since Health can run standalone). A coarser, whole-rank-only signal than Scout Activity above: flags by roster `Rank Date` (or `Date Joined Unit` for not-yet-ranked Scouts) crossing `CONFIG.recentLowerRankDays` (90, for Unranked through First Class) or `CONFIG.recentUpperRankDays` (180, for Star/Life) with no rank change. Eagle and Palms are excluded (nothing to advance to). Each Scout is judged once, against the cutoff for their own rank tier, so the summary slide's total-flagged badge always agrees with the detail slide's row count - don't let the two drift when editing either.
+
+Both PPTX/PDF slide-deck reports (`advancement.js`, `health.js`) now default their `outputFormat` option to `"pdf"` (previously `"pptx"`) - PDF opens without PowerPoint/Keynote installed, which is the more common case for the target audience.
+
+---
+
+## Treasurer Report: Double-Entry Ledger and the Sankey Diagram
+
+`reports/treasurer.js` reads a TroopWebHost "Export All Transactions to Excel" export - a double-entry ledger, not a simple list of line items. Every row debits one side and credits another, across three kinds of "account": real **Troop Accounts** (Chase Checking/Paypal/Cash - actual bank money), **Persons** (per-family/member sub-account balances, e.g. "(Main)", "(Summer Camp)", "(Seabase)"), and **Funds** (budget categories like Campouts or Summer Camp), often tied to an **Event**. This was reverse-engineered field-by-field from a real export (see `reports/treasurer.js`'s `REAL_CASH_IN`/`REAL_CASH_OUT`/`MEMBER_CHARGES`/`MEMBER_PAID_EXPENSES` groupings) - most transaction types never touch a Troop Account at all, they just move balances between Persons and Funds, so "how is money flowing" is really two separate questions, each with its own Sankey diagram and dashboard section:
+
+- **Real Cash Flow** - money that actually entered/left the bank. Only two transaction types debit/credit a Troop Account (`Deposit To Member Account`/`PayPal Deposit to Member Account` for money in, `Troop Expense Paid From Troop Account[ For Event]` for money out). The Sankey's third column deliberately includes a "Held / Not Yet Spent" node (deposits minus real expenses, per account) rather than only showing spending - most of a troop's bank balance at any moment is money already earmarked to specific families (e.g. summer camp deposits), not the troop's own money to spend, and hiding that would make the diagram misleading.
+- **Money Charged to Families** - `Charge Member Account`, `Charge Troop Member Account For Event`, and `Transfer from Member Account to Fund` all debit a Person and credit a Fund/Event. This is committed/earmarked money, not necessarily money the troop has spent yet (e.g. a campout registration fee collected weeks before the campout's own expenses are paid).
+- **Outstanding Reimbursements** (a table, not a diagram) - `Troop Expense Paid By Troop Member[ For Event]` debits a Fund but credits a *Person*, not a Troop Account, since the member paid out of pocket and is owed back. The export gives no way to tell which of these have already been reimbursed in cash (a reimbursement wouldn't necessarily reference the original expense row), so this total is a ceiling, not a live balance - noted in the report's own footnote rather than silently presented as exact.
+- **Negative Account Balances** (top 10, most negative first) is the mirror image of Outstanding Reimbursements above: money a family still owes the troop rather than money the troop owes them. This replaced an earlier "Member-to-Member Transfers" top-10 table (dropped rather than kept alongside it - a Person-to-Person flow diagram was ruled out for the same too-many-nodes reason a Sankey wasn't used here: 100+ distinct Persons in a real export).
+  - **This section is deliberately not computed from the transactions ledger**, unlike everything else in this report. A first version summed `creditPerson`/`debitPerson` across the transactions export the same way the rest of the report works, and it was wrong: an account whose positive balance came from deposits *before* the export's own date window (money from a prior fiscal year, say) showed as falsely negative the moment a later transaction merely drew it down - caught via a real case where a Scout's account showed -$3,122.54 from a single `Transfer from Member Account to Fund` "forfeited monies" row, when his true balance was $0. That transaction type is TWH's own mechanism for zeroing out a departing member's account, so it should never itself create the appearance of a negative balance - the negative was purely an artifact of the export not containing that account's earlier history.
+  - The fix: a second TroopWebHost export, **"Account Balances"** (`twhReport: "accountBalances"`, Menu_Item_ID `46058`, manifest input key `balances`, optional/`accept: ".xls"`) - a genuine point-in-time snapshot of TWH's own already-computed current balances, not something derived from a partial transaction history. `loadAccountBalances()` in `reports/treasurer.js` reads it and `computeNegativeBalances()` just filters/sorts/slices - no ledger math involved at all. If this input isn't provided, the section shows an upload prompt rather than silently falling back to the ledger method that's known to be wrong.
+  - **This snapshot is always "as of right now" - it has no way to answer "as of a past date."** So it's only shown when the Time Period filter's end date actually reaches today (open-ended, or an explicit end of today or later) - `generate()`'s `filterEndsInPast` check. If the user scopes the report to a bygone window (e.g. last fiscal year), the section is skipped with an explanation rather than silently pairing today's live balances with transaction data from that past window, which would look like one coherent as-of-date but wouldn't be. This check is independent of whether a balances file was even uploaded - `data.balancesOutOfScope` is checked before `data.negativeBalances === null` in `buildHTML`, so the two empty states ("wrong time period" vs "no file yet") never get confused with each other.
+  - **This export is a genuine multi-tab legacy `.xls` (BIFF8 binary, confirmed via `file`)** - unlike the transactions export (also named "...to Excel" by TWH but actually a plain CSV), this one needed a real parser: the `xlsx` (SheetJS) package, installed from `https://cdn.sheetjs.com/xlsx-<version>/xlsx-<version>.tgz` rather than the npm registry - the npm-published `xlsx` package is frozen at 0.18.5 with known unpatched vulnerabilities (SheetJS moved distribution off the npm registry after that version); the CDN tarball URL is pinned to an exact version in `package.json`, not a floating `-latest` alias, the same "always pin exact version" reasoning as everything else in this section. Untested under `pkg` packaging (unlike pdfkit/playwright, `xlsx` hasn't been through a packaged-build verification pass yet) - if a packaged build ever throws a module-resolution error touching `xlsx`, start there.
+  - **The per-member balance sheet is found by header content** (columns named `Primary Subaccounts`/`Reserve Subaccounts`), not by hardcoding a sheet name/position - the real export has 4 tabs generically named "Sheet 1"..."Sheet 4" by TWH, and tab name/order isn't a contract TWH promises to keep any more than column x-coordinates were in the vehicle-occupants PDF. Only verified against one real export so far (unlike `DRIVER_COLS`'s two) - recalibrate the header-content check if TWH ever changes this report's layout. That sheet is one row per Person's *combined* balance across every subaccount (a "(Main)" + "(Summer Camp)" pair collapses into one row), unlike the transactions export's per-subaccount Person field - so this section's "Account" names don't carry a `"(Main)"`-style suffix the way other sections' Person names do.
+
+**Sankey diagrams are hand-rolled inline SVG** (`sankeySVG()`) - no charting library elsewhere in this app, and adding one for a single report didn't seem worth it. Two gotchas hit and fixed while building it, worth knowing before touching this function again:
+- **Composite grouping keys must not be built by string-joining two values with a space and splitting on it later** - several of the values being joined (`"Chase Checking"`) contain spaces of their own, which silently corrupts the split. Fixed by `groupSum2()`/`flowsFromGroupSum2()`, which keep the two grouping levels as real nested object keys instead of a delimited string.
+- **The vertical gap between stacked nodes must be reserved *before* computing the $-per-pixel scale**, not added on top of it - otherwise a column with many nodes (more cumulative gap height) silently overflows the SVG's declared height and its later nodes/labels get clipped by the viewport with no visible error. `sankeySVG()` computes `reservedGapHeight` from the column with the most nodes and subtracts it from the available height before dividing by the grand total. A `minNodeH` (3px) floor keeps even tiny slices (a $40 line item in an $11k diagram) visible rather than vanishing to sub-pixel height; labels are still elided below an 8px threshold to avoid overlapping text, truncated with an ellipsis if they'd overflow their column's margin, and carry a `<title>` tooltip with the untruncated text.
+
+Both diagrams are constructed so every column sums to the same grand total (real money/value conservation, not three independently-scaled bar charts wearing a Sankey costume) - if you add a new flow category, make sure whatever you add to one column's total, you also account for on every other column, or the diagram will silently stop balancing.
+
+**Real Cash Flow (Excluding Camping)** is a second copy of the Real Cash Flow section, right after it, with spending tagged to `CAMPING_FUNDS` (`["Campouts", "Summer Camp", "High Adventure"]`, exact Fund-name match - deliberately not a `"camp"` substring match, since that would also catch "Camping Equipment," which the user didn't ask to exclude) filtered out before the same analysis runs. Both sections are driven by one shared `buildCashFlowAnalysis(cashIn, cashOut)` function so they can't drift apart in layout - the only difference between the two calls is which rows are in `cashOut`. **Deposits are deliberately left unfiltered in both** - this export has no way to tell whether a given deposit was "for" camping (deposits only ever credit a Person, never a Fund), so the excluded-camping section's "Held / Not Yet Spent" bucket is honestly larger than a true "non-camping-only" balance would be: it also contains money already spent on camping. This is called out directly in the section's own footnote rather than presented as a clean number - don't remove that caveat if you touch this section.
+
+It started manual-upload-only, then got a `twhReport: "transactions"` recipe (Menu_Item_ID `56896`) once the user found it, so it now pulls automatically via Refresh Data / `generate-from-cache` like every other report - the manual-upload card stays as the fallback path, same as always. Both the "real cash flow" and "full ledger" views were kept side by side rather than picking one, to see which turns out more useful in practice.
+
+**Time Period filter:** a `dateRange` manifest option (`type: "daterange"`) lets the user scope the report to a `{start, end}` window (either half optional; both blank = all time, the original behavior). The frontend defaults the picker to "most recent August 1st through today" (`public/app.js`'s `previousAugustFirst()`) rather than leaving it blank - an approximation of the troop's fiscal year to date (TroopWebHost's own exports label fiscal years this way, e.g. "FY 25-26"), computed client-side off the browser's own clock each time the card renders, not a static manifest `default`. This is the first report to need an option value that isn't a plain string/bool, which exposed a real bug in the shared manual-upload plumbing: `public/app.js`'s manual-upload handler serializes every option into `FormData` with a flat `formData.append(key, value)`, which silently stringifies an object to the literal text `"[object Object]"`. Fixed by JSON-encoding object-valued options on the way out and decoding them back in `server.js`'s `/api/reports/:id/generate` route, gated on `opt.type === "daterange"` specifically - not a generic "try to JSON.parse every option" fix, since that would risk changing behavior for every other report's plain string/checkbox options that happen to look JSON-parseable (e.g. `"true"`). The `generate-from-cache` route didn't need this fix - it already sends the whole options object as one JSON body. Native `<input type="date">` always emits ISO `YYYY-MM-DD` regardless of locale, which is why `treasurer.js` has its own `parseISODate()` separate from `shared/dates.js`'s `parseDate()` (that one expects TWH's `MM/DD/YYYY` export format) - both construct `Date` objects the same way (local-time midnight) so they compare cleanly against each other.
 
 ---
 
@@ -249,8 +348,7 @@ The app icon (`assets/icon.svg`) uses the same OD green/tan palette.
 - **Cards are collapsed by default** - click header to expand; accordion behavior (one open at a time)
 - **Login persists the subdomain** in `localStorage` - shown read-only with a "Change" link
 - **Remember Me** stores username + password in `localStorage` (user-opted-in, with warning)
-- **Fetch & Generate** auto-downloads CSVs from TWH and streams the result to the browser's download dialog
-- **Partial fetch** (reconciliation): fetches what it can from TWH, prompts for manual upload of the rest
+- **Refresh Data** (top of dashboard) pulls every TroopWebHost recipe at once into the shared cache; each report card's **Generate from Cache** button then streams the result to the browser's download dialog with no further TWH traffic. Non-TWH sources (my.scouting) get their own upload slot next to Refresh Data. See "Data Refresh & Caching Architecture" above.
 - **HTML output type** (merit-badges, patrol-balance, audit, reconciliation): server returns JSON with a `/view/` URL; frontend opens it in a new tab
 - **Session timeout**: 30 minutes of inactivity closes the Playwright browser; user must log in again
 
@@ -270,16 +368,19 @@ The app icon (`assets/icon.svg`) uses the same OD green/tan palette.
 
 ## Reports Summary
 
-| Report | Manifest id | Output | TWH Auto-Fetch | Manual Input |
+| Report | Manifest id | Output | TWH Recipe(s) | Manual Input |
 |---|---|---|---|---|
-| Advancement Report | `advancement` | PPTX or landscape PDF (choice) | Roster + Requirements | Both CSVs |
-| Troop Health Report | `health` | PPTX or landscape PDF (choice) | Roster | Roster CSV |
+| Advancement Report | `advancement` | PPTX or landscape PDF (choice, default PDF) | Roster + Requirements (+ optional Rank Requirements Status) | Roster + Requirements CSVs required, Rank Requirements Status CSV optional |
+| Troop Health Report | `health` | PPTX or landscape PDF (choice, default PDF) | Roster | Roster CSV |
 | Merit Badge Analysis | `merit-badges` | HTML (+ optional PDF/CSV) | Merit Badge History | CSV |
 | Merit Badge Search | `merit-badge-search` | HTML (+ optional PDF/CSV) | Roster + Merit Badge History | Both CSVs |
 | Patrol Visualizer | `patrol-balance` | HTML (+ optional PDF/CSV) | Roster | Roster CSV |
+| OA Eligible Scouts | `oa-eligible` | HTML (+ optional PDF/OALM Import .xlsx) | Roster | Roster CSV required; OALM template optional, own global cached upload slot (required only for OALM Import) |
 | Roster Audit | `roster-audit` | HTML | Roster | Roster CSV |
-| Roster Reconciliation | `reconciliation` | HTML (+ optional PDF/CSV) | Roster | my.scouting CSV |
+| Roster Reconciliation | `reconciliation` | HTML (+ optional PDF/CSV) | Roster | my.scouting CSV (own upload slot, no TWH recipe) |
 | Troop Contacts Export | `contacts` | CSV or VCF | Roster | Roster CSV |
+| Texas Parks Vehicle Occupant List | `vehicle-occupants` | HTML (+ optional PDF) | None | Calendar event PDF |
+| Treasurer Report | `treasurer` | HTML (+ optional PDF/CSV) | All Transactions (+ optional Account Balances) | All Transactions CSV required, Account Balances XLS optional |
 
 ---
 

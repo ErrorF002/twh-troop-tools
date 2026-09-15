@@ -10,8 +10,8 @@ const fs = require("fs");
 const path = require("path");
 const { SlideDeck } = require("../shared/slide-deck");
 const { parseCSV } = require("../shared/csv-parser");
-const { normalizeName } = require("../shared/name-normalize");
-const { todayISO } = require("../shared/dates");
+const { normalizeName, formatDisplayName } = require("../shared/name-normalize");
+const { parseDate, todayISO } = require("../shared/dates");
 
 // ═══════════════════════════════ MANIFEST ═══════════════════════════════
 // Describes the report to the dashboard. The server uses this to render
@@ -36,6 +36,13 @@ const manifest = {
       required: true,
       twhReport: "roster",
     },
+    {
+      key: "rankStatus",
+      label: "Rank Requirements Status CSV",
+      hint: "Optional - adds a Scout Activity breakout (no sign-off in 90/180/365 days). Export: Menu → Advancement → Requirements Reports → Rank Requirements Status → Open in Excel",
+      required: false,
+      twhReport: "rankRequirementsStatus",
+    },
   ],
   options: [
     {
@@ -46,7 +53,7 @@ const manifest = {
         { value: "pptx", label: "PowerPoint (PPTX)" },
         { value: "pdf", label: "PDF (Landscape)" },
       ],
-      default: "pptx",
+      default: "pdf",
     },
   ],
 };
@@ -78,6 +85,19 @@ const CONFIG = {
   patrolSlideItemCount: 10,
   troopWideItemCount: 20,
   medianBandPadding: 5,
+  // Roster "Rank" values (plain, no "(Current requirements)" suffix) that
+  // this report covers - Scout activity tracking below is scoped to the
+  // same Scout-through-First-Class range as everything else in this report,
+  // plus Scouts with a blank roster Rank (haven't earned Scout rank yet).
+  activityTrackedRanks: ["Scout", "Tenderfoot", "Second Class", "First Class"],
+  activityThresholds: [90, 180, 365],
+  // "Scouts Needing Attention" (ported from the Troop Health Report) flags
+  // by rank DATE, not requirement sign-off - a different, coarser signal
+  // than activityThresholds above. Lower ranks (Scout-First Class, plus
+  // Unranked) use the shorter cutoff; Star/Life use the longer one, since
+  // those ranks naturally take longer between advancements.
+  recentLowerRankDays: 90,
+  recentUpperRankDays: 180,
 };
 
 // ═══════════════════════════════ SUMMARIES ═════════════════════════════
@@ -159,6 +179,8 @@ function buildRosterMaps(rosterPath) {
   const rows = parseCSV(fs.readFileSync(rosterPath, "utf8"));
   const patrolMap = {};
   const rankMap = {};
+  const rankDateMap = {};
+  const joinDateMap = {};
   rows.forEach(row => {
     if (row.Adult !== "N") return;
     const rawName = (row.Name || "").trim();
@@ -171,8 +193,10 @@ function buildRosterMaps(rosterPath) {
     if (patrol.toLowerCase().startsWith("zinactive")) return;
     patrolMap[name] = patrol;
     rankMap[name] = (row.Rank || "").trim();
+    rankDateMap[name] = parseDate(row["Rank Date"]);
+    joinDateMap[name] = parseDate(row["Date Joined Unit"]);
   });
-  return { patrolMap, rankMap };
+  return { patrolMap, rankMap, rankDateMap, joinDateMap };
 }
 
 function readRequirements(reqPath, activeScouts) {
@@ -197,6 +221,32 @@ function readRequirements(reqPath, activeScouts) {
   });
 
   return Object.values(reqs);
+}
+
+// Per scout, the most recent "Date Earned" across every requirement row in
+// the Rank Requirements Status export - Scout rank through whatever rank
+// they're currently working on. Unlike the roster's single Rank Date (which
+// only moves when a whole rank is completed), this file has one row per
+// requirement code, so it's the only signal available for "is this Scout
+// still doing anything toward advancement" versus "have they stalled mid
+// rank." Rows with no date are uncompleted requirements and are skipped;
+// "1/1/1900" is TroopWebHost's null-date sentinel for a blank field, not a
+// real signoff, and is skipped too.
+function readLastActivityDates(statusPath) {
+  const rows = parseCSV(fs.readFileSync(statusPath, "utf8"));
+  const lastActivity = {};
+  rows.forEach(row => {
+    const rawName = (row.Scout || "").trim();
+    if (!rawName) return;
+    const dateStr = (row["Date Earned"] || "").trim();
+    if (!dateStr) return;
+    const d = parseDate(dateStr);
+    if (!d || d.getFullYear() <= 1900) return;
+
+    const name = normalizeName(rawName);
+    if (!lastActivity[name] || d > lastActivity[name]) lastActivity[name] = d;
+  });
+  return lastActivity;
 }
 
 // ═══════════════════════════════ RANK LABELS & COLORS ═════════════════
@@ -248,6 +298,40 @@ function rankBadgeColor(abbrev) {
     case "E": return "B8860B";
     default: return "555555";
   }
+}
+
+// Plain roster-style rank strings ("Second Class") to display labels, for
+// slides that read from the Active Roster CSV directly rather than the
+// "(Current requirements)"-suffixed keys the uncompleted-requirements CSV
+// uses.
+function plainRankLabel(rank) {
+  if (rank === "Second Class") return "2nd Class";
+  if (rank === "First Class") return "1st Class";
+  return rank;
+}
+
+// Full rank progression, not just the Scout-through-First-Class range this
+// report otherwise tracks - needed for the "Scouts Needing Attention"
+// slides below (ported from the Troop Health Report), which also cover
+// Star and Life.
+const RANK_ORDER = [
+  "Unranked", "Scout", "Tenderfoot", "Second Class", "First Class",
+  "Star", "Life", "Eagle", "Bronze Palm", "Gold Palm", "Silver Palm",
+];
+const UPPER_RANKS = ["Star", "Life", "Eagle", "Bronze Palm", "Gold Palm", "Silver Palm"];
+
+function attentionRankColor(rank) {
+  const r = (rank || "").trim().toLowerCase();
+  if (!r) return "999999";
+  if (r === "scout") return "2E7D32";
+  if (r === "tenderfoot") return "E65100";
+  if (r === "second class") return "1565C0";
+  if (r === "first class") return "6A1B9A";
+  if (r === "star") return "C0392B";
+  if (r === "life") return "B8860B";
+  if (r === "eagle") return "0B3D6B";
+  if (r.includes("palm")) return "5D4037";
+  return "888888";
 }
 
 // ═══════════════════════════════ RANKING LOGIC ════════════════════════
@@ -457,6 +541,212 @@ function addSummarySlide(pres, items, pageLabel) {
     fontSize: 9, color: TEXT_MID, italic: true,
     fontFace: "Calibri", align: "center", margin: 0,
   });
+}
+
+// ═══════════════════════════════ SCOUT ACTIVITY ════════════════════════
+// Counterweight to rank-date tracking: flags Scouts who haven't had *any*
+// requirement signed off recently, even ones mid-rank who wouldn't show up
+// on a rank-completion-only view. `rows` is every in-scope Scout with a
+// known last-activity date that's at least the smallest configured
+// threshold (90 days) old, sorted worst-first.
+function addActivitySummarySlide(pres, rows, scopeCount, dateStr) {
+  const slide = pres.addSlide();
+  slide.background = { color: BG_LIGHT };
+
+  slide.addShape(pres.shapes.RECTANGLE, {
+    x: 0, y: 0, w: 10, h: 1.05,
+    fill: { color: BG_DARK }, line: { type: "none" },
+  });
+  slide.addShape(pres.shapes.RECTANGLE, {
+    x: 0, y: 1.0, w: 10, h: 0.06,
+    fill: { color: ACCENT2 }, line: { type: "none" },
+  });
+  slide.addText("SCOUT ACTIVITY  •  REQUIREMENT SIGN-OFFS", {
+    x: 0.3, y: 0.1, w: 9.4, h: 0.5,
+    fontSize: 22, bold: true, color: TEXT_LIGHT,
+    fontFace: "Arial Black", align: "left", margin: 0, charSpacing: 1,
+  });
+  slide.addText(`Scouts (No Rank–First Class) with no requirement signed off recently  •  ${scopeCount} in scope`, {
+    x: 0.3, y: 0.62, w: 9.4, h: 0.36,
+    fontSize: 12, color: TAN_LIGHT,
+    fontFace: "Calibri", align: "left", margin: 0,
+  });
+
+  const counts = CONFIG.activityThresholds.map(t => rows.filter(r => r.days >= t).length);
+  const boxColors = ["9A7E4E", "E65100", "C0392B"];
+
+  const boxW = 2.7, boxH = 2.0, gap = 0.35;
+  const totalW = boxW * counts.length + gap * (counts.length - 1);
+  const startX = (10 - totalW) / 2;
+
+  CONFIG.activityThresholds.forEach((threshold, i) => {
+    const x = startX + i * (boxW + gap);
+    slide.addShape(pres.shapes.ROUNDED_RECTANGLE, {
+      x, y: 1.5, w: boxW, h: boxH,
+      fill: { color: boxColors[i] || ACCENT }, line: { type: "none" }, rectRadius: 0.1,
+    });
+    slide.addText(String(counts[i]), {
+      x, y: 1.6, w: boxW, h: 1.1,
+      fontSize: 48, bold: true, color: TEXT_LIGHT,
+      fontFace: "Arial Black", align: "center", valign: "middle", margin: 0,
+    });
+    slide.addText(`${threshold}+ DAYS`, {
+      x, y: 1.5 + boxH * 0.72, w: boxW, h: 0.35,
+      fontSize: 13, bold: true, color: TEXT_LIGHT,
+      fontFace: "Calibri", align: "center", margin: 0, charSpacing: 2,
+    });
+  });
+
+  slide.addText("No requirement signed off in this many days  •  each threshold is cumulative (365+ Scouts are also counted in 180+ and 90+)", {
+    x: 0.3, y: 3.85, w: 9.4, h: 0.3,
+    fontSize: 9, color: TEXT_MID, italic: true,
+    fontFace: "Calibri", align: "center", margin: 0,
+  });
+  slide.addText("A Scout can be current on rank dates and still show up here - this tracks activity toward the next rank, not just completed ranks.", {
+    x: 0.3, y: 4.25, w: 9.4, h: 0.5,
+    fontSize: 10, color: TEXT_MID, italic: true,
+    fontFace: "Calibri", align: "center", margin: 0,
+  });
+}
+
+function activitySeverityColor(days) {
+  if (days >= 365) return "C0392B";
+  if (days >= 180) return "E65100";
+  return "9A7E4E";
+}
+
+// Rank abbreviation for the activity detail slide - reuses the same S/TF/2C/1C
+// scheme as the roster sidebar badges (rankAbbrev), but also covers Scouts
+// who haven't earned Scout rank yet (blank roster Rank), which rankAbbrev
+// otherwise renders as blank.
+function activityRankAbbrev(rank) {
+  return rankAbbrev(rank) || "NR";
+}
+
+// Groups already-sorted (by days desc) activity rows into a flat top-to-
+// bottom flow of patrol-header and scout-row items, patrol groups in the
+// same order used everywhere else in this report (alphabetical, "New"
+// last), each group's scouts kept in days-since-last-activity order.
+function buildActivityFlow(rows) {
+  const byPatrol = {};
+  rows.forEach(r => {
+    if (!byPatrol[r.patrol]) byPatrol[r.patrol] = [];
+    byPatrol[r.patrol].push(r);
+  });
+
+  const patrolNames = Object.keys(byPatrol).sort((a, b) => {
+    if (a === "New" || b === "New") return a === "New" ? 1 : -1;
+    return a.localeCompare(b);
+  });
+
+  const flow = [];
+  patrolNames.forEach(patrol => {
+    const scouts = byPatrol[patrol].slice().sort((a, b) => b.days - a.days);
+    flow.push({ type: "header", patrol, count: scouts.length });
+    scouts.forEach(s => flow.push({ type: "row", ...s }));
+  });
+  return flow;
+}
+
+function addActivityDetailSlide(pres, rows, dateStr) {
+  const slide = pres.addSlide();
+  slide.background = { color: BG_LIGHT };
+
+  slide.addShape(pres.shapes.RECTANGLE, {
+    x: 0, y: 0, w: 10, h: 1.05,
+    fill: { color: BG_DARK }, line: { type: "none" },
+  });
+  slide.addShape(pres.shapes.RECTANGLE, {
+    x: 0, y: 1.0, w: 10, h: 0.06,
+    fill: { color: ACCENT2 }, line: { type: "none" },
+  });
+  slide.addText("SCOUT ACTIVITY — DETAIL", {
+    x: 0.3, y: 0.1, w: 9.4, h: 0.5,
+    fontSize: 22, bold: true, color: TEXT_LIGHT,
+    fontFace: "Arial Black", align: "left", margin: 0, charSpacing: 1,
+  });
+  slide.addText(`${rows.length} Scouts with no requirement sign-off in ${CONFIG.activityThresholds[0]}+ days  •  by patrol, sorted by days since last activity`, {
+    x: 0.3, y: 0.62, w: 9.4, h: 0.36,
+    fontSize: 12, color: TAN_LIGHT,
+    fontFace: "Calibri", align: "left", margin: 0,
+  });
+
+  const flow = buildActivityFlow(rows);
+
+  const startX = 0.25, startY = 1.25;
+  const columnGap = 0.3;
+  const colW = (10 - startX * 2 - columnGap) / 2;
+  const availH = 5.20 - startY;
+
+  let splitIdx = Math.ceil(flow.length / 2);
+  // Don't strand a patrol header at the bottom of column 1 with none of its
+  // Scouts visible until column 2 - push it into column 2 with them instead.
+  if (splitIdx > 0 && splitIdx < flow.length && flow[splitIdx - 1].type === "header") splitIdx--;
+  const columns = [flow.slice(0, splitIdx), flow.slice(splitIdx)];
+
+  const maxRowsInColumn = Math.max(...columns.map(c => c.length), 1);
+  const rowH = Math.max(0.14, Math.min(0.24, availH / maxRowsInColumn));
+  const fontSize = rowH < 0.17 ? 6.5 : rowH < 0.20 ? 7.5 : 8.5;
+  const headerFontSize = Math.min(fontSize + 1, 9);
+
+  const nameColW = colW * 0.62, rankColW = colW * 0.13, daysColW = colW * 0.25;
+
+  columns.forEach((colItems, colIdx) => {
+    const colX = startX + colIdx * (colW + columnGap);
+    let cy = startY;
+
+    colItems.forEach(item => {
+      if (item.type === "header") {
+        slide.addShape(pres.shapes.RECTANGLE, {
+          x: colX, y: cy, w: colW, h: rowH,
+          fill: { color: HDR_ROW }, line: { type: "none" },
+        });
+        slide.addText(`${item.patrol.toUpperCase()}  (${item.count})`, {
+          x: colX + 0.06, y: cy, w: colW - 0.12, h: rowH,
+          fontSize: headerFontSize, bold: true, color: TEXT_LIGHT,
+          fontFace: "Calibri", align: "left", valign: "middle", margin: 0, charSpacing: 0.5,
+        });
+        cy += rowH;
+        return;
+      }
+
+      const abbrev = activityRankAbbrev(item.rank);
+      const badgeColor = rankBadgeColor(abbrev);
+      const severity = activitySeverityColor(item.days);
+
+      slide.addShape(pres.shapes.RECTANGLE, {
+        x: colX, y: cy, w: colW, h: rowH - 0.01,
+        fill: { color: "FFFFFF" }, line: { type: "none" },
+      });
+
+      slide.addText(formatScoutName(item.name), {
+        x: colX + 0.08, y: cy, w: nameColW - 0.08, h: rowH - 0.01,
+        fontSize, color: TEXT_DARK,
+        fontFace: "Calibri", align: "left", valign: "middle", margin: 0,
+      });
+      slide.addText(abbrev, {
+        x: colX + nameColW, y: cy, w: rankColW, h: rowH - 0.01,
+        fontSize, bold: true, color: badgeColor,
+        fontFace: "Calibri", align: "center", valign: "middle", margin: 0,
+      });
+      slide.addText(`${item.days}d`, {
+        x: colX + nameColW + rankColW, y: cy, w: daysColW - 0.06, h: rowH - 0.01,
+        fontSize, bold: true, color: severity,
+        fontFace: "Calibri", align: "right", valign: "middle", margin: 0,
+      });
+
+      cy += rowH;
+    });
+  });
+
+  slide.addText(
+    `As of ${dateStr}  •  ■ 90+ days   ■ 180+ days   ■ 365+ days  •  NR no rank, S Scout, TF Tenderfoot, 2C 2nd Class, 1C 1st Class`,
+    {
+      x: 0.3, y: 5.32, w: 9.4, h: 0.25,
+      fontSize: 8, color: TEXT_MID, italic: true,
+      fontFace: "Calibri", align: "center", margin: 0,
+    }
+  );
 }
 
 function addPatrolSlide(pres, patrolName, patrolScouts, items, excludedNames, rankMap) {
@@ -835,6 +1125,290 @@ function addPatrolProgressSlide(pres, patrolName, patrolScouts, columns, rankMap
   );
 }
 
+// ═══════════════════════════════ SCOUTS NEEDING ATTENTION ══════════════
+// Ported from the Troop Health Report: flags Scouts who haven't advanced a
+// rank in a while, by rank DATE (a coarser, whole-rank-only signal than the
+// requirement-sign-off-based Scout Activity slides above). Kept here so the
+// Advancement Report gives a full picture - overdue requirements, stalled
+// activity, and stalled rank dates - without needing the Health Report too.
+// `scouts` is [{ name, displayName, rank, rankDate, joinDate, patrol }].
+function addHorizontalBars(slide, pres, opts) {
+  const { x, y, w, h, items, maxValue, barColor, labelColor } = opts;
+  if (items.length === 0) return;
+
+  const max = maxValue || Math.max(...items.map(i => i.value));
+  const labelW = 1.65;
+  const valueW = 0.5;
+  const barAreaX = x + labelW;
+  const barAreaW = w - labelW - valueW - 0.1;
+  const rowH = h / items.length;
+  const barH = Math.min(0.32, rowH * 0.7);
+
+  items.forEach((item, idx) => {
+    const ry = y + idx * rowH;
+    const barCenterY = ry + (rowH - barH) / 2;
+    const barW = max > 0 ? (item.value / max) * barAreaW : 0;
+
+    slide.addText(item.label, {
+      x: x, y: ry, w: labelW - 0.1, h: rowH,
+      fontSize: 11, color: labelColor || TEXT_DARK,
+      fontFace: "Calibri", align: "right", valign: "middle", margin: 0,
+    });
+
+    slide.addShape(pres.shapes.RECTANGLE, {
+      x: barAreaX, y: barCenterY, w: barAreaW, h: barH,
+      fill: { color: "EAE3D0" }, line: { type: "none" },
+    });
+
+    if (barW > 0) {
+      slide.addShape(pres.shapes.RECTANGLE, {
+        x: barAreaX, y: barCenterY, w: barW, h: barH,
+        fill: { color: item.color || barColor || BG_DARK },
+        line: { type: "none" },
+      });
+    }
+
+    slide.addText(String(item.value), {
+      x: barAreaX + barAreaW + 0.05, y: ry, w: valueW, h: rowH,
+      fontSize: 12, bold: true, color: TEXT_DARK,
+      fontFace: "Calibri", align: "left", valign: "middle", margin: 0,
+    });
+  });
+}
+
+function addNeedsAttentionSlide(pres, scouts, dateStr) {
+  const slide = pres.addSlide();
+  slide.background = { color: BG_LIGHT };
+
+  slide.addShape(pres.shapes.RECTANGLE, {
+    x: 0, y: 0, w: 10, h: 1.05,
+    fill: { color: BG_DARK }, line: { type: "none" },
+  });
+  slide.addShape(pres.shapes.RECTANGLE, {
+    x: 0, y: 1.0, w: 10, h: 0.06,
+    fill: { color: ACCENT2 }, line: { type: "none" },
+  });
+  slide.addText("SCOUTS NEEDING ATTENTION", {
+    x: 0.3, y: 0.1, w: 9.4, h: 0.5,
+    fontSize: 22, bold: true, color: TEXT_LIGHT,
+    fontFace: "Arial Black", align: "left", margin: 0, charSpacing: 1,
+  });
+  slide.addText(`No rank advancement in ${CONFIG.recentLowerRankDays}+ or ${CONFIG.recentUpperRankDays}+ days, by rank`, {
+    x: 0.3, y: 0.62, w: 9.4, h: 0.36,
+    fontSize: 12, color: TAN_LIGHT,
+    fontFace: "Calibri", align: "left", margin: 0,
+  });
+
+  const today = new Date();
+  const lowerCutoff = new Date(today);
+  lowerCutoff.setDate(today.getDate() - CONFIG.recentLowerRankDays);
+  const upperCutoff = new Date(today);
+  upperCutoff.setDate(today.getDate() - CONFIG.recentUpperRankDays);
+
+  // Same Unranked-Life ranks appear in both columns, each counted against
+  // both cutoffs independently, so the two columns are directly comparable
+  // rank-by-rank instead of splitting which ranks show up in which column.
+  const ranksShown = ["Unranked", ...CONFIG.activityTrackedRanks, "Star", "Life"];
+  const counts90 = {}, counts180 = {};
+  ranksShown.forEach(r => { counts90[r] = 0; counts180[r] = 0; });
+
+  // "Flagged" (the total badge below) still matches addNeedsAttentionDetailSlide:
+  // each scout is judged once, against the cutoff appropriate to their own
+  // rank tier - Unranked/Scout-First Class at the lower threshold, Star/Life
+  // at the upper one - so the two slides always agree on who needs attention.
+  let totalFlagged = 0;
+  scouts.forEach(s => {
+    if (s.rank === "Eagle" || s.rank.includes("Palm")) return;
+    if (!ranksShown.includes(s.rank)) return;
+
+    const refDate = s.rank === "Unranked" ? s.joinDate : s.rankDate;
+    if (!refDate) return;
+
+    if (refDate < lowerCutoff) counts90[s.rank]++;
+    if (refDate < upperCutoff) counts180[s.rank]++;
+
+    const isLowerTier = s.rank === "Unranked" || CONFIG.activityTrackedRanks.includes(s.rank);
+    const flagCutoff = isLowerTier ? lowerCutoff : upperCutoff;
+    if (refDate < flagCutoff) totalFlagged++;
+  });
+
+  const colorFor = r => r === "Unranked" ? "888888" : attentionRankColor(r);
+  const leftItems  = ranksShown.map(r => ({ label: r, value: counts90[r], color: colorFor(r) }));
+  const rightItems = ranksShown.map(r => ({ label: r, value: counts180[r], color: colorFor(r) }));
+
+  slide.addText(`${CONFIG.recentLowerRankDays}+ DAYS`, {
+    x: 0.4, y: 1.35, w: 4.5, h: 0.3,
+    fontSize: 11, bold: true, color: "3A4F2A",
+    fontFace: "Calibri", align: "center", margin: 0, charSpacing: 2,
+  });
+  slide.addText(`${CONFIG.recentUpperRankDays}+ DAYS`, {
+    x: 5.1, y: 1.35, w: 4.5, h: 0.3,
+    fontSize: 11, bold: true, color: "3A4F2A",
+    fontFace: "Calibri", align: "center", margin: 0, charSpacing: 2,
+  });
+
+  const sharedMax = Math.max(...leftItems.map(i => i.value), ...rightItems.map(i => i.value), 1);
+
+  addHorizontalBars(slide, pres, {
+    x: 0.4, y: 1.75, w: 4.5, h: 2.3,
+    items: leftItems, maxValue: sharedMax,
+  });
+  addHorizontalBars(slide, pres, {
+    x: 5.1, y: 1.75, w: 4.5, h: 2.3,
+    items: rightItems, maxValue: sharedMax,
+  });
+
+  slide.addShape(pres.shapes.ROUNDED_RECTANGLE, {
+    x: 3.0, y: 4.2, w: 4.0, h: 0.85,
+    fill: { color: "9A7E4E" }, line: { type: "none" }, rectRadius: 0.06,
+  });
+  slide.addText(`${totalFlagged}`, {
+    x: 3.0, y: 4.25, w: 4.0, h: 0.5,
+    fontSize: 28, bold: true, color: TEXT_LIGHT,
+    fontFace: "Arial Black", align: "center", margin: 0,
+  });
+  slide.addText("SCOUTS FLAGGED FOR FOLLOW-UP", {
+    x: 3.0, y: 4.75, w: 4.0, h: 0.27,
+    fontSize: 10, color: TAN_LIGHT,
+    fontFace: "Calibri", align: "center", margin: 0, charSpacing: 2,
+  });
+}
+
+function addNeedsAttentionDetailSlide(pres, scouts, dateStr) {
+  const slide = pres.addSlide();
+  slide.background = { color: BG_LIGHT };
+
+  const today = new Date();
+  const lowerCutoff = new Date(today);
+  lowerCutoff.setDate(today.getDate() - CONFIG.recentLowerRankDays);
+  const upperCutoff = new Date(today);
+  upperCutoff.setDate(today.getDate() - CONFIG.recentUpperRankDays);
+
+  const stalled = [];
+  scouts.forEach(s => {
+    if (s.rank === "Eagle" || s.rank.includes("Palm")) return;
+    if (s.rank === "Unranked") {
+      if (s.joinDate && s.joinDate < lowerCutoff) {
+        const days = Math.floor((today - s.joinDate) / (1000 * 60 * 60 * 24));
+        stalled.push({ name: s.displayName, rank: "Unranked", patrol: s.patrol, daysSince: days });
+      }
+      return;
+    }
+    if (!s.rankDate) return;
+    const isLower = CONFIG.activityTrackedRanks.includes(s.rank);
+    const isUpper = UPPER_RANKS.includes(s.rank);
+    if (!isLower && !isUpper) return;
+    const cutoff = isLower ? lowerCutoff : upperCutoff;
+    if (s.rankDate < cutoff) {
+      const days = Math.floor((today - s.rankDate) / (1000 * 60 * 60 * 24));
+      stalled.push({ name: s.displayName, rank: s.rank, patrol: s.patrol, daysSince: days });
+    }
+  });
+
+  stalled.sort((a, b) => {
+    const ra = RANK_ORDER.indexOf(a.rank);
+    const rb = RANK_ORDER.indexOf(b.rank);
+    if (ra !== rb) return ra - rb;
+    return b.daysSince - a.daysSince;
+  });
+
+  slide.addShape(pres.shapes.RECTANGLE, {
+    x: 0, y: 0, w: 10, h: 1.05,
+    fill: { color: BG_DARK }, line: { type: "none" },
+  });
+  slide.addShape(pres.shapes.RECTANGLE, {
+    x: 0, y: 1.0, w: 10, h: 0.06,
+    fill: { color: ACCENT2 }, line: { type: "none" },
+  });
+  slide.addText("SCOUTS NEEDING ATTENTION — DETAIL", {
+    x: 0.3, y: 0.1, w: 9.4, h: 0.5,
+    fontSize: 22, bold: true, color: TEXT_LIGHT,
+    fontFace: "Arial Black", align: "left", margin: 0, charSpacing: 1,
+  });
+  slide.addText(`${stalled.length} Scouts flagged for Scoutmaster follow-up  •  sorted by rank, then by time since last advancement`, {
+    x: 0.3, y: 0.62, w: 9.4, h: 0.36,
+    fontSize: 12, color: TAN_LIGHT,
+    fontFace: "Calibri", align: "left", margin: 0,
+  });
+
+  const startX = 0.25, startY = 1.25;
+  const headerH = 0.30;
+  const columnGap = 0.25;
+  const colTotalW = (10 - startX * 2 - columnGap) / 2;
+  const subColW = [2.05, 1.05, 0.55, 1.10];
+  const subTotal = subColW.reduce((a, b) => a + b, 0);
+  const scaledColW = subColW.map(w => (w / subTotal) * colTotalW);
+
+  const totalRows = stalled.length;
+  const perColumn = Math.ceil(totalRows / 2);
+  const availH = 5.20 - startY - headerH;
+  const rowH = Math.min(0.22, availH / Math.max(perColumn, 1));
+  const fontSize = rowH < 0.20 ? 7.5 : 8.5;
+
+  for (let colIdx = 0; colIdx < 2; colIdx++) {
+    const colX = startX + colIdx * (colTotalW + columnGap);
+    const colItems = stalled.slice(colIdx * perColumn, (colIdx + 1) * perColumn);
+    if (colItems.length === 0) continue;
+
+    const hdrs = ["Scout", "Rank", "Days", "Patrol"];
+    let cx = colX;
+    hdrs.forEach((h, i) => {
+      slide.addShape(pres.shapes.RECTANGLE, {
+        x: cx, y: startY, w: scaledColW[i] - 0.03, h: headerH,
+        fill: { color: HDR_ROW }, line: { type: "none" },
+      });
+      slide.addText(h, {
+        x: cx + 0.05, y: startY, w: scaledColW[i] - 0.1, h: headerH,
+        fontSize: 9, bold: true, color: TEXT_LIGHT,
+        fontFace: "Calibri", align: i === 0 ? "left" : "center",
+        valign: "middle", margin: 0,
+      });
+      cx += scaledColW[i];
+    });
+
+    colItems.forEach((item, idx) => {
+      const ry = startY + headerH + idx * rowH;
+      const rowBg = idx % 2 === 0 ? "FFFFFF" : ROW_ALT;
+      const accent = item.rank === "Unranked" ? "888888" : attentionRankColor(item.rank);
+      cx = colX;
+
+      scaledColW.forEach((w, ci) => {
+        slide.addShape(pres.shapes.RECTANGLE, {
+          x: cx, y: ry, w: w - 0.03, h: rowH - 0.02,
+          fill: { color: rowBg }, line: { type: "none" },
+        });
+        cx += w;
+      });
+      slide.addShape(pres.shapes.RECTANGLE, {
+        x: colX, y: ry, w: 0.05, h: rowH - 0.02,
+        fill: { color: accent }, line: { type: "none" },
+      });
+
+      cx = colX;
+      const vals = [
+        item.name,
+        plainRankLabel(item.rank),
+        String(item.daysSince),
+        item.patrol === "Unassigned" ? "—" : item.patrol,
+      ];
+      const aligns = ["left", "center", "center", "left"];
+      const colors = [TEXT_DARK, TEXT_DARK, "9A7E4E", TEXT_MID];
+      const bolds = [false, false, true, false];
+      const sizes = [fontSize, fontSize - 0.5, fontSize, fontSize - 0.5];
+
+      vals.forEach((v, ci) => {
+        slide.addText(v, {
+          x: cx + (ci === 0 ? 0.08 : 0.04), y: ry,
+          w: scaledColW[ci] - (ci === 0 ? 0.13 : 0.06), h: rowH - 0.02,
+          fontSize: sizes[ci], bold: bolds[ci], color: colors[ci],
+          fontFace: "Calibri", align: aligns[ci], valign: "middle", margin: 0,
+        });
+        cx += scaledColW[ci];
+      });
+    });
+  }
+}
+
 // ═══════════════════════════════ MAIN ENTRY POINT ══════════════════════
 /**
  * Generate the PPTX from uploaded files.
@@ -848,7 +1422,7 @@ async function generate(inputs, outputDir, options = {}) {
   if (!reqPath || !fs.existsSync(reqPath)) throw new Error("Requirements CSV not provided");
   if (!rosterPath || !fs.existsSync(rosterPath)) throw new Error("Roster CSV not provided");
 
-  const { patrolMap, rankMap } = buildRosterMaps(rosterPath);
+  const { patrolMap, rankMap, rankDateMap, joinDateMap } = buildRosterMaps(rosterPath);
   const activeScouts = new Set(Object.keys(patrolMap));
   const allReqs = readRequirements(reqPath, activeScouts);
 
@@ -877,6 +1451,41 @@ async function generate(inputs, outputDir, options = {}) {
   const half = Math.ceil(CONFIG.troopWideItemCount / 2);
   addSummarySlide(pres, topN.slice(0, half), `#1–${half}`);
   addSummarySlide(pres, topN.slice(half, CONFIG.troopWideItemCount), `#${half + 1}–${CONFIG.troopWideItemCount}`);
+
+  // Optional: Scout Activity breakout, from the Rank Requirements Status
+  // export. Counterweights rank-date tracking (which only moves when a
+  // whole rank completes) with a signal for Scouts who've stalled on
+  // requirement sign-offs even mid-rank. Skipped entirely if the CSV
+  // wasn't provided - manual upload leaves it optional, and an auto-fetch
+  // failure degrades gracefully rather than blocking the rest of the report.
+  // Computed here (troop-wide data is all in scope already); the slides
+  // themselves render at the end of the deck, after the patrol breakdown.
+  let activityStats = null;
+  let activityRows = [];
+  const rankStatusPath = inputs.rankStatus;
+  if (rankStatusPath && fs.existsSync(rankStatusPath)) {
+    const lastActivity = readLastActivityDates(rankStatusPath);
+    // Includes Scouts who haven't earned Scout rank yet (blank roster Rank)
+    // alongside Scout through First Class - "no rank through First Class".
+    const scoutsInScope = allActiveScouts.filter(n => !rankMap[n] || CONFIG.activityTrackedRanks.includes(rankMap[n]));
+    const today = new Date();
+    const minThreshold = CONFIG.activityThresholds[0];
+
+    activityRows = scoutsInScope
+      .map(name => {
+        const last = lastActivity[name];
+        if (!last) return null; // no signoff on record at all - not enough signal to flag
+        const days = Math.floor((today - last) / (1000 * 60 * 60 * 24));
+        return { name, rank: rankMap[name], patrol: patrolMap[name] || "—", days };
+      })
+      .filter(r => r && r.days >= minThreshold)
+      .sort((a, b) => b.days - a.days);
+
+    activityStats = { scoutsInActivityScope: scoutsInScope.length };
+    CONFIG.activityThresholds.forEach(t => {
+      activityStats[`flagged${t}Days`] = activityRows.filter(r => r.days >= t).length;
+    });
+  }
 
   // Every trackable requirement, troop-wide, ordered rank by rank - these
   // become the progress grids' columns. (allReqs is already built rank
@@ -913,8 +1522,29 @@ async function generate(inputs, outputDir, options = {}) {
     patrolsRendered++;
   });
 
+  // Scout Activity (requirement sign-offs) - moved to the end of the deck,
+  // after the patrol-by-patrol breakdown.
+  if (activityStats) {
+    addActivitySummarySlide(pres, activityRows, activityStats.scoutsInActivityScope, dateStr);
+    if (activityRows.length > 0) addActivityDetailSlide(pres, activityRows, dateStr);
+  }
+
+  // Scouts Needing Attention (rank dates) - ported from the Troop Health
+  // Report, also placed at the end of the deck. Always available: it only
+  // needs the Active Roster CSV, which is already a required input.
+  const attentionScouts = allActiveScouts.map(name => ({
+    name,
+    displayName: formatDisplayName(name),
+    rank: rankMap[name] || "Unranked",
+    rankDate: rankDateMap[name],
+    joinDate: joinDateMap[name],
+    patrol: patrolMap[name],
+  }));
+  addNeedsAttentionSlide(pres, attentionScouts, dateStr);
+  addNeedsAttentionDetailSlide(pres, attentionScouts, dateStr);
+
   if (!fs.existsSync(outputDir)) fs.mkdirSync(outputDir, { recursive: true });
-  const outputFormat = options.outputFormat === "pdf" ? "pdf" : "pptx";
+  const outputFormat = options.outputFormat === "pptx" ? "pptx" : "pdf";
   const fileName = `troop_advancement_${dateStr}.${outputFormat}`;
   const filePath = path.join(outputDir, fileName);
   if (outputFormat === "pdf") {
@@ -930,6 +1560,7 @@ async function generate(inputs, outputDir, options = {}) {
       activeScouts: activeScouts.size,
       patrolsRendered,
       requirementsAnalyzed: allReqs.length,
+      ...(activityStats || {}),
     },
   };
 }

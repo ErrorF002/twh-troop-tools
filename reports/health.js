@@ -36,7 +36,7 @@ const manifest = {
         { value: "pptx", label: "PowerPoint (PPTX)" },
         { value: "pdf", label: "PDF (Landscape)" },
       ],
-      default: "pptx",
+      default: "pdf",
     },
   ],
 };
@@ -600,7 +600,7 @@ function slideNeedsAttention(pres, scouts, dateStr) {
   const slide = pres.addSlide();
   slide.background = { color: COLOR.bgLight };
   addPageHeader(slide, pres, "SCOUTS NEEDING ATTENTION",
-    `Scout–First Class: no advancement in ${CONFIG.recentLowerRankDays}+ days  •  Star–Eagle: ${CONFIG.recentUpperRankDays}+ days`);
+    `No advancement in ${CONFIG.recentLowerRankDays}+ or ${CONFIG.recentUpperRankDays}+ days, by rank`);
 
   const today = new Date();
   const lowerCutoff = new Date(today);
@@ -608,30 +608,35 @@ function slideNeedsAttention(pres, scouts, dateStr) {
   const upperCutoff = new Date(today);
   upperCutoff.setDate(today.getDate() - CONFIG.recentUpperRankDays);
 
-  const counts = {};
-  RANK_ORDER.forEach(r => counts[r] = 0);
+  // Same Unranked-Life ranks appear in both columns, each counted against
+  // both cutoffs independently, so the two columns are directly comparable
+  // rank-by-rank instead of splitting which ranks show up in which column.
+  const ranksShown = ["Unranked", ...LOWER_RANKS, "Star", "Life"];
+  const counts90 = {}, counts180 = {};
+  ranksShown.forEach(r => { counts90[r] = 0; counts180[r] = 0; });
 
+  // "Flagged" (the total badge below) still matches slideStalledScoutsDetail:
+  // each scout is judged once, against the cutoff appropriate to their own
+  // rank tier - Scout-First Class at the lower threshold, Star-Life at the
+  // upper one - so the two slides always agree on who needs attention.
+  let totalFlagged = 0;
   scouts.forEach(s => {
     if (s.rank === "Eagle" || s.rank.includes("Palm")) return;
-    if (s.rank === "Unranked") {
-      if (s.joinDate && s.joinDate < lowerCutoff) counts["Unranked"]++;
-      return;
-    }
-    if (!s.rankDate) return;
-    if (LOWER_RANKS.includes(s.rank) && s.rankDate < lowerCutoff) {
-      counts[s.rank]++;
-    } else if (UPPER_RANKS.includes(s.rank) && s.rankDate < upperCutoff) {
-      counts[s.rank]++;
-    }
+    if (!ranksShown.includes(s.rank)) return;
+
+    const refDate = s.rank === "Unranked" ? s.joinDate : s.rankDate;
+    if (!refDate) return;
+
+    if (refDate < lowerCutoff) counts90[s.rank]++;
+    if (refDate < upperCutoff) counts180[s.rank]++;
+
+    const flagCutoff = (s.rank === "Unranked" || LOWER_RANKS.includes(s.rank)) ? lowerCutoff : upperCutoff;
+    if (refDate < flagCutoff) totalFlagged++;
   });
 
-  const lowerItems = ["Unranked", ...LOWER_RANKS].map(r => ({
-    label: r, value: counts[r] || 0,
-    color: r === "Unranked" ? "888888" : rankColor(r),
-  }));
-  const upperItems = ["Star", "Life"].map(r => ({
-    label: r, value: counts[r] || 0, color: rankColor(r),
-  }));
+  const colorFor = r => r === "Unranked" ? "888888" : rankColor(r);
+  const leftItems  = ranksShown.map(r => ({ label: r, value: counts90[r], color: colorFor(r) }));
+  const rightItems = ranksShown.map(r => ({ label: r, value: counts180[r], color: colorFor(r) }));
 
   slide.addText(`${CONFIG.recentLowerRankDays}+ DAYS`, {
     x: 0.4, y: 1.35, w: 4.5, h: 0.3,
@@ -644,18 +649,18 @@ function slideNeedsAttention(pres, scouts, dateStr) {
     fontFace: "Calibri", align: "center", margin: 0, charSpacing: 2,
   });
 
-  const sharedMax = Math.max(...lowerItems.map(i => i.value), ...upperItems.map(i => i.value), 1);
+  const sharedMax = Math.max(...leftItems.map(i => i.value), ...rightItems.map(i => i.value), 1);
 
   addHorizontalBars(slide, pres, {
-    x: 0.4, y: 1.75, w: 4.5, h: 2.0,
-    items: lowerItems, maxValue: sharedMax,
+    x: 0.4, y: 1.75, w: 4.5, h: 2.3,
+    items: leftItems, maxValue: sharedMax,
   });
   addHorizontalBars(slide, pres, {
-    x: 5.1, y: 1.75, w: 4.5, h: 2.0,
-    items: upperItems, maxValue: sharedMax,
+    x: 5.1, y: 1.75, w: 4.5, h: 2.3,
+    items: rightItems, maxValue: sharedMax,
   });
 
-  const total = [...lowerItems, ...upperItems].reduce((a, b) => a + b.value, 0);
+  const total = totalFlagged;
   slide.addShape(pres.shapes.ROUNDED_RECTANGLE, {
     x: 3.0, y: 4.2, w: 4.0, h: 0.85,
     fill: { color: COLOR.tanDark }, line: { type: "none" }, rectRadius: 0.06,
@@ -857,7 +862,7 @@ async function generate(inputs, outputDir, options = {}) {
   slideStalledScoutsDetail(pres, scouts, dateStr);
 
   if (!fs.existsSync(outputDir)) fs.mkdirSync(outputDir, { recursive: true });
-  const outputFormat = options.outputFormat === "pdf" ? "pdf" : "pptx";
+  const outputFormat = options.outputFormat === "pptx" ? "pptx" : "pdf";
   const fileName = `troop_health_${dateStr}.${outputFormat}`;
   const filePath = path.join(outputDir, fileName);
   if (outputFormat === "pdf") {

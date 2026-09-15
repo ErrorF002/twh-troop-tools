@@ -49,6 +49,21 @@ const RECIPES = {
     description: "Merit Badge History By Scout CSV",
     menuItemId: "52388",
   },
+  rankRequirementsStatus: {
+    id: "rankRequirementsStatus",
+    description: "Rank Requirements Status CSV",
+    menuItemId: "55384",
+  },
+  transactions: {
+    id: "transactions",
+    description: "Export All Transactions to Excel",
+    menuItemId: "56896",
+  },
+  accountBalances: {
+    id: "accountBalances",
+    description: "Account Balances XLS",
+    menuItemId: "46058",
+  },
 };
 
 /**

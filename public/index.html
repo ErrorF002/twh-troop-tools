@@ -133,6 +133,16 @@
 
   <!-- ─── DASHBOARD VIEW ─────────────────────────────────── -->
   <section id="dashboard-view" class="dashboard-view hidden">
+    <div id="data-pull-bar" class="data-pull-bar">
+      <div class="data-pull-status">
+        <span class="data-pull-icon">🗂️</span>
+        <span id="data-pull-label">Checking last data pull…</span>
+      </div>
+      <button id="pull-all-btn" type="button" class="primary-btn" disabled>
+        <span class="icon">⬇</span> Refresh Data
+      </button>
+    </div>
+    <div id="manual-sources-container"></div>
     <div id="reports-container">
       <div class="loading">Loading reports…</div>
     </div>

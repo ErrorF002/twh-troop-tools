@@ -4,13 +4,16 @@ A local app for Scoutmasters that generates reports (PowerPoint decks, HTML dash
 
 Currently supports:
 
-- **Advancement Report** - Patrol-level breakdown of uncompleted rank requirements (Scout through First Class). Identifies the highest-impact items to plan activities around.
+- **Advancement Report** - Patrol-level breakdown of uncompleted rank requirements (Scout through First Class). Identifies the highest-impact items to plan activities around, plus an optional Scout Activity breakout flagging Scouts with no requirement signed off in 90/180/365 days - a counterweight to rank-date tracking that catches Scouts stalled mid-rank.
 - **Troop Health Report** - Committee-meeting deck with membership demographics, rank distribution, recent advancements, Eagle pipeline, and scouts needing follow-up.
 - **Merit Badge Analysis** - Troop-wide merit badge analytics: Eagle coverage, scout progress, popular electives, badges never earned, and stale badges worth repeating.
 - **Patrol Visualizer** - Snapshot of patrol composition with age and rank variance, plus rebalancing suggestions that prioritize clearing out unassigned scouts first.
+- **OA Eligible Scouts** - Active Scouts First Class or higher who aren't yet an Order of the Arrow member. Can build an OALM Import (.xlsx) directly from your lodge/council's official import template - every header and format preserved exactly, just filled in - plus an optional PDF that mirrors the template's own columns.
 - **Roster Audit** - Scans the active youth roster for data quality issues: missing dates of birth, scouts without a patrol, and duplicate names.
 - **Roster Reconciliation** - Compares youth on my.scouting.org against TroopWebHost. Flags who needs to be added, who needs investigation, who's missing a BSA ID, and any name or rank discrepancies.
 - **Troop Contacts Export** - Exports adult leaders from the active roster into a contacts file. Import directly into Google Contacts or tap to import on iPhone.
+- **Texas Parks Vehicle Occupant List** - From a TroopWebHost Calendar event PDF, lists each driver's vehicle and distributes attending Scouts/adults across open seats for state park check-in.
+- **Treasurer Report** - From a TroopWebHost transactions export, visualizes how troop money is flowing: a Sankey-style diagram plus dashboard breakdowns of real cash in/out of the bank, what's been charged to families, what the troop owes back to members who paid out of pocket, and (with the optional Account Balances export) which accounts currently have a negative balance.
 
 ## Install (one-time)
 
@@ -36,21 +39,27 @@ You can revisit these anytime from the **Settings** button on the dashboard.
 
 ### 1. Sign in (recommended)
 
-Sign in with your TroopWebHost credentials. The app uses them once to log into your TroopWebHost site in a hidden browser, then automatically downloads the CSVs each report needs.
+Sign in with your TroopWebHost credentials. The app uses them once to log into your TroopWebHost site in a hidden browser.
 
 - Your credentials stay on this computer. They live in memory only - they're not written to disk, and they're cleared when you log out or restart the app.
 - After 30 minutes of inactivity the session expires automatically and you sign in again.
 
-When you sign in, each report card shows a single "Fetch & Generate" button. Click it and your browser's normal download dialog will appear with the file - save it wherever you like.
+Once signed in, click **Refresh Data** at the top of the dashboard - it downloads every TroopWebHost report your reports need in one pass, so every report reflects the same moment in time. After that, each report card's **Generate from Cache** button builds the report straight from that data - no further TroopWebHost traffic, no waiting.
 
 ### 2. Manual upload (fallback)
 
-You can also skip the login and just drop in CSVs yourself. Export the right reports from TroopWebHost or my.scouting.org manually, drop them into the appropriate slots on each card, and click Generate.
+You can also skip the login and just drop in CSVs yourself. Export the right reports from TroopWebHost manually, drop them into the manual-upload section on each card, and click Generate. Any input a card doesn't have a fresh upload for falls back to whatever's already cached, so you only need to upload the ones you want to override.
 
 Useful when:
 - You don't want to put your TroopWebHost password into the tool
 - TroopWebHost is down or the automation breaks
 - You want to test changes against a saved snapshot
+
+my.scouting.org data (used by Roster Reconciliation) can't be auto-downloaded at all - there's a dedicated upload slot for it right below the Refresh Data button, shared by every report that needs it.
+
+## Data snapshots
+
+The dashboard shows a single "Last refreshed" indicator instead of per-report freshness notes. Every Refresh Data pull is also archived by date on disk, building up a history for future reports to track troop progress over time.
 
 ## Privacy
 
@@ -116,7 +125,7 @@ const manifest = {
       label: "Roster CSV",
       hint: "Where to export from",
       required: true,
-      twhReport: "roster",   // Optional: enables auto-fetch from TroopWebHost
+      twhReport: "roster",   // Optional: sources this input from the shared cache (see below)
     },
   ],
 };
@@ -135,7 +144,7 @@ async function generate(inputs, outputDir, options) {
 module.exports = { manifest, generate };
 ```
 
-If `twhReport` matches a recipe in `twh/downloads.js` (`roster`, `requirements`, or `meritBadges`), the report becomes available as a one-click "Fetch & Generate". If you omit it, the report still works via manual upload. To add a new TroopWebHost recipe, edit the `RECIPES` object in `twh/downloads.js` and add the report's `menuItemId` - find it by running the report manually in TroopWebHost and reading `Menu_Item_ID=` out of the URL.
+If `twhReport` matches a recipe in `twh/downloads.js` (`roster`, `requirements`, `meritBadges`, `rankRequirementsStatus`, `transactions`, or `accountBalances`), the dashboard's **Refresh Data** button pulls it automatically and the report's **Generate from Cache** button becomes available once it has. If you omit `twhReport` but set `cacheKey` instead, the input is still shared via the cache but has no TroopWebHost auto-download - it gets its own upload slot at the top of the dashboard alongside Refresh Data (see `reconciliation.js`'s my.scouting.org input for an example). Omit both and the input is manual-upload-only, scoped to that report's own card. To add a new TroopWebHost recipe, edit the `RECIPES` object in `twh/downloads.js` and add the report's `menuItemId` - find it by running the report manually in TroopWebHost and reading `Menu_Item_ID=` out of the URL.
 
 ### File locations
 

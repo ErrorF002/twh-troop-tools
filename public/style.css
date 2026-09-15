@@ -410,36 +410,86 @@ main {
   margin-bottom: 0;
 }
 
-/* ─── Cache status ──────────────────────────────────────── */
-.cache-status {
+/* ─── Data pull bar (dashboard-wide, replaces per-card cache ages) ──── */
+.data-pull-bar {
   display: flex;
-  flex-wrap: wrap;
-  gap: 0.4rem;
-  margin: -0.5rem 0 1rem;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+  padding: 1rem 1.25rem;
+  margin-bottom: 1.5rem;
 }
 
-.cache-status-item {
-  background: var(--tan-light);
-  color: var(--tan-dark);
-  padding: 0.15rem 0.55rem;
-  border-radius: 999px;
-  font-size: 0.75rem;
+.data-pull-status {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  color: var(--text-mid);
+  font-size: 0.92rem;
 }
 
-.cache-status-item.stale {
-  background: #FBE3CC;
+.data-pull-icon { font-size: 1.2rem; }
+
+.data-pull-status.stale #data-pull-label {
   color: #B45309;
   font-weight: 600;
 }
 
-.cache-note {
-  font-size: 0.85em;
-  color: var(--tan-dark);
+#pull-all-btn {
+  width: auto;
+  flex-shrink: 0;
+  background: var(--od-green);
+  color: var(--text-light);
+  border: none;
+  padding: 0.7rem 1.25rem;
+  font-size: 0.92rem;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 0.2s, transform 0.1s;
 }
 
-.cache-note.stale {
-  color: #B45309;
-  font-weight: 600;
+#pull-all-btn:hover:not(:disabled) { background: var(--od-green-light); }
+#pull-all-btn:active:not(:disabled) { transform: translateY(1px); }
+#pull-all-btn:disabled { background: #B0B8C8; cursor: not-allowed; }
+#pull-all-btn .icon { display: inline-block; margin-right: 0.35rem; }
+
+/* ─── Manual (non-TWH) data sources, e.g. my.scouting.org ────────── */
+.manual-source-card {
+  display: flex;
+  align-items: flex-end;
+  gap: 1rem;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+  padding: 1rem 1.25rem;
+  margin-bottom: 1.5rem;
+}
+
+.manual-source-info {
+  flex: 1;
+  margin-bottom: 0;
+}
+
+.manual-source-status {
+  display: block;
+  font-size: 0.8rem;
+  color: var(--tan-dark);
+  margin-top: 0.15rem;
+}
+
+.manual-source-card .file-drop {
+  flex: 1;
+  max-width: 320px;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
 }
 
 /* ─── Generate from Cache Button (secondary action) ──────── */
@@ -469,11 +519,6 @@ main {
 .cache-btn .icon {
   display: inline-block;
   margin-right: 0.4rem;
-}
-
-.cache-note-empty {
-  color: var(--text-mid);
-  font-style: italic;
 }
 
 /* ─── Option Inputs (text, radio) ──────────────────────── */
@@ -515,32 +560,35 @@ main {
   margin-top: 0;
 }
 
-/* ─── Auto-fetch Button (primary action) ─────────────────── */
-.fetch-btn {
-  width: 100%;
-  background: var(--od-green);
-  color: var(--text-light);
-  border: none;
-  padding: 0.85rem 1.25rem;
-  font-size: 1rem;
-  font-weight: 700;
-  letter-spacing: 0.5px;
-  border-radius: 6px;
-  cursor: pointer;
-  transition: background 0.2s, transform 0.1s;
-  margin-bottom: 0.5rem;
+.daterange-inputs {
+  display: flex;
+  gap: 0.75rem;
+  margin-top: 0.35rem;
+  flex-wrap: wrap;
 }
 
-.fetch-btn:hover:not(:disabled) {
-  background: var(--od-green-light);
+.daterange-sub {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  font-size: 0.78rem;
+  color: var(--text-mid);
 }
 
-.fetch-btn:active:not(:disabled) { transform: translateY(1px); }
-.fetch-btn:disabled { background: #B0B8C8; cursor: not-allowed; }
+.daterange-sub input[type="date"] {
+  padding: 0.5rem 0.6rem;
+  font-size: 0.9rem;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: #FFFFFF;
+  color: var(--text-dark);
+  font-family: inherit;
+}
 
-.fetch-btn .icon {
-  display: inline-block;
-  margin-right: 0.4rem;
+.daterange-sub input[type="date"]:focus {
+  outline: none;
+  border-color: var(--od-green);
+  box-shadow: 0 0 0 3px rgba(58, 79, 42, 0.15);
 }
 
 /* ─── Manual upload disclosure (fallback) ────────────────── */
@@ -694,13 +742,6 @@ main {
 .result-stats span {
   display: inline-block;
   margin-right: 1rem;
-}
-
-.result.working .progress-step {
-  font-style: italic;
-  font-size: 0.85rem;
-  margin-top: 0.25rem;
-  color: var(--tan-dark);
 }
 
 /* spinner */

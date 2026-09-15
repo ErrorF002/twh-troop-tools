@@ -12,6 +12,21 @@
       .replace(/"/g, "&quot;").replace(/'/g, "&#039;");
   }
 
+  function isoDate(d) {
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  }
+
+  // Most-recent August 1st on or before today - approximates a troop's
+  // fiscal year start (TroopWebHost's own exports label fiscal years this
+  // way, e.g. "FY 25-26"), used as the default "From" for a daterange
+  // option so a fresh report defaults to "this fiscal year to date"
+  // instead of an unbounded "all time".
+  function previousAugustFirst(today) {
+    const aug1ThisYear = new Date(today.getFullYear(), 7, 1);
+    const year = today >= aug1ThisYear ? today.getFullYear() : today.getFullYear() - 1;
+    return new Date(year, 7, 1);
+  }
+
   function formatStatLabel(key) {
     return key.replace(/([A-Z])/g, " $1").replace(/^./, s => s.toUpperCase()).trim();
   }
@@ -262,8 +277,10 @@
   // (no manifest, no cache, no generate flow) - the card just navigates out.
   const SECTIONS = [
     { label: "Review", ids: ["reconciliation", "roster-audit"] },
-    { label: "Plan",   ids: ["advancement", "merit-badges", "merit-badge-search", "patrol-balance"] },
+    { label: "Plan",   ids: ["advancement", "merit-badges", "merit-badge-search", "patrol-balance", "oa-eligible"] },
     { label: "Data",   ids: ["contacts", "health"] },
+    { label: "Activities", ids: ["vehicle-occupants"] },
+    { label: "Treasurer", ids: ["treasurer"] },
     { label: "Experimental", links: [
       {
         id: "workbook-generator",
@@ -284,14 +301,14 @@
 
   const container = $("#reports-container");
 
-  let cacheStatus = { staleDays: 7, sources: {} };
+  let cacheStatus = { staleDays: 7, sources: {}, lastPull: null };
 
   async function refreshCacheStatus() {
     try {
       const cacheRes = await fetch("/api/cache/status");
       cacheStatus = await cacheRes.json();
     } catch {
-      cacheStatus = { staleDays: 7, sources: {} };
+      cacheStatus = { staleDays: 7, sources: {}, lastPull: null };
     }
   }
 
@@ -305,13 +322,117 @@
     return ageDays > (cacheStatus.staleDays || 7);
   }
 
-  function cacheNoteHTML(input) {
-    if (!input.cacheKey) return "";
-    const st = cacheStatus.sources[input.cacheKey];
-    if (!st) return ` <span class="cache-note cache-note-empty">(no cached copy yet)</span>`;
-    const staleClass = isStale(st.ageDays) ? " stale" : "";
-    const staleWarning = isStale(st.ageDays) ? " — consider refreshing" : "";
-    return ` <span class="cache-note${staleClass}">(cached copy: ${formatCacheAge(st.ageDays)}${staleWarning})</span>`;
+  const dataPullBar   = $("#data-pull-bar");
+  const dataPullLabel = $("#data-pull-label");
+  const pullAllBtn    = $("#pull-all-btn");
+
+  function renderPullBar() {
+    const lastPull = cacheStatus.lastPull;
+    const stale = !!lastPull && isStale(lastPull.ageDays);
+    dataPullBar.querySelector(".data-pull-status").classList.toggle("stale", stale);
+    dataPullLabel.textContent = lastPull
+      ? `Last refreshed: ${formatCacheAge(lastPull.ageDays)}${stale ? " — consider refreshing again" : ""}`
+      : "Data not refreshed yet";
+    pullAllBtn.disabled = !twhConnected;
+    pullAllBtn.title = twhConnected ? "" : "Connect to TroopWebHost first";
+  }
+
+  pullAllBtn.addEventListener("click", async () => {
+    pullAllBtn.disabled = true;
+    dataPullLabel.textContent = "Refreshing data from TroopWebHost… this can take a minute.";
+    try {
+      const res = await fetch("/api/cache/pull-all", { method: "POST" });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Refresh failed");
+
+      // Re-renders the whole dashboard (cards' "Generate from Cache"
+      // readiness depends on cacheStatus too) - this also refreshes
+      // cacheStatus and repaints the pull bar with the new lastPull time.
+      dashboardRendered = false;
+      await renderDashboard();
+
+      // Append failure info after renderDashboard's own pull-bar repaint,
+      // so it isn't immediately overwritten.
+      const failed = (data.results || []).filter(r => !r.success);
+      if (failed.length > 0) {
+        dataPullLabel.textContent += ` — ${failed.map(f => f.recipeId).join(", ")} failed, other sources refreshed`;
+      }
+    } catch (err) {
+      dataPullLabel.textContent = `Refresh failed: ${err.message}`;
+    } finally {
+      pullAllBtn.disabled = !twhConnected;
+    }
+  });
+
+  // ─── Manual (non-TWH) data sources, e.g. my.scouting.org ──────────────
+  // Surfaced once at the top of the dashboard, not per-report-card - see
+  // collectManualSources() on the server.
+  let manualSources = [];
+  const manualSourcesContainer = $("#manual-sources-container");
+
+  async function refreshManualSources() {
+    try {
+      const res = await fetch("/api/manual-sources");
+      manualSources = await res.json();
+    } catch {
+      manualSources = [];
+    }
+  }
+
+  function renderManualSources() {
+    manualSourcesContainer.innerHTML = "";
+    manualSources.forEach(source => {
+      const accept = source.accept || ".csv";
+      const wrapper = document.createElement("div");
+      wrapper.className = "manual-source-card";
+      wrapper.innerHTML = `
+        <div class="file-input manual-source-info">
+          <span class="file-label">${escape(source.label)}</span>
+          <span class="file-hint">${escape(source.hint || "")}</span>
+          <span class="manual-source-status">${source.status ? `Uploaded: ${formatCacheAge(source.status.ageDays)}` : "Not uploaded yet"}</span>
+        </div>
+        <label class="file-drop" data-key="${escape(source.cacheKey)}">
+          <span class="file-drop-icon">📁</span>
+          <span class="file-drop-text">Drop ${escape(accept.replace(/^\./, "").toUpperCase())} here or click to browse</span>
+          <input type="file" accept="${escape(accept)}" />
+        </label>
+      `;
+      manualSourcesContainer.appendChild(wrapper);
+
+      const drop        = wrapper.querySelector(".file-drop");
+      const fileInput    = wrapper.querySelector("input[type=file]");
+      const dropText     = wrapper.querySelector(".file-drop-text");
+      const statusEl     = wrapper.querySelector(".manual-source-status");
+      const defaultText  = dropText.textContent;
+
+      async function uploadFile(file) {
+        if (!file || !file.name.toLowerCase().endsWith(accept)) {
+          statusEl.textContent = `Please select a ${accept} file.`;
+          return;
+        }
+        dropText.textContent = `Uploading ${file.name}…`;
+        try {
+          const formData = new FormData();
+          formData.append("cacheKey", source.cacheKey);
+          formData.append("file", file);
+          const res  = await fetch("/api/cache/manual-upload", { method: "POST", body: formData });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || "Upload failed");
+          // Refresh the whole dashboard - cards' "Generate from Cache"
+          // readiness can depend on this source too.
+          dashboardRendered = false;
+          await renderDashboard();
+        } catch (err) {
+          dropText.textContent = defaultText;
+          statusEl.textContent = `Upload failed: ${err.message}`;
+        }
+      }
+
+      fileInput.addEventListener("change", e => { if (e.target.files?.[0]) uploadFile(e.target.files[0]); });
+      drop.addEventListener("dragover", e => { e.preventDefault(); drop.classList.add("drag-over"); });
+      drop.addEventListener("dragleave", () => drop.classList.remove("drag-over"));
+      drop.addEventListener("drop", e => { e.preventDefault(); drop.classList.remove("drag-over"); if (e.dataTransfer.files?.[0]) uploadFile(e.dataTransfer.files[0]); });
+    });
   }
 
   async function renderDashboard() {
@@ -324,6 +445,9 @@
       return;
     }
     await refreshCacheStatus();
+    renderPullBar();
+    await refreshManualSources();
+    renderManualSources();
     if (!reports || reports.length === 0) {
       container.innerHTML = `<div class="loading">No reports available.</div>`;
       return;
@@ -373,15 +497,13 @@
     card.className    = "report-card";
     card.dataset.reportId = manifest.id;
 
-    const canAuto    = manifest.canAutoFetch    && twhConnected;
-    const canPartial = manifest.canPartialFetch && twhConnected;
     const hasOptions = manifest.options && manifest.options.length > 0;
 
-    // "Generate from Cache" doesn't need a TWH connection at all - it's
-    // available whenever every required input has a cache slot, regardless
-    // of connection state. It's only *clickable* when those slots are
-    // actually filled with fresh (non-stale) data.
-    const cacheableInputs = manifest.inputs.filter(i => i.cacheKey);
+    // "Generate from Cache" is available whenever every required input has
+    // a cache slot - kept current by Refresh Data (TWH inputs) and the
+    // manual-source uploads up top (e.g. my.scouting.org). It's only
+    // *clickable* when those slots are actually filled with fresh
+    // (non-stale) data.
     const cacheReady = manifest.canGenerateFromCache && manifest.inputs
       .filter(i => i.required)
       .every(i => {
@@ -389,14 +511,11 @@
         return st && !isStale(st.ageDays);
       });
 
-    function buildCacheSummaryHTML() {
-      if (!cacheableInputs.length) return "";
-      return `<div class="cache-status">${cacheableInputs.map(i => {
-        const st = cacheStatus.sources[i.cacheKey];
-        const stale = st && isStale(st.ageDays);
-        return `<span class="cache-status-item${stale ? " stale" : ""}">${escape(i.label)}: ${st ? formatCacheAge(st.ageDays) : "not cached yet"}</span>`;
-      }).join("")}</div>`;
-    }
+    // Inputs already covered by a global manual-source widget (my.scouting
+    // roster, etc.) don't get a second upload slot repeated on this card -
+    // they're satisfied straight from cache when generating.
+    const manualSourceKeys = new Set(manualSources.map(s => s.cacheKey));
+    const cardManualInputs = manifest.inputs.filter(i => !(i.cacheKey && manualSourceKeys.has(i.cacheKey)));
 
     card.innerHTML = `
       <div class="card-header">
@@ -406,30 +525,15 @@
       </div>
       <div class="card-body">
         <p class="card-description">${escape(manifest.description)}</p>
-        <div class="cache-status-container">${buildCacheSummaryHTML()}</div>
         ${hasOptions ? `<div class="option-inputs"></div>` : ""}
         ${manifest.canGenerateFromCache ? `
           <button class="cache-btn" ${cacheReady ? "" : "disabled"} title="${cacheReady ? "" : "Needs a fresh (within 7 days) cached copy of every required file"}">
             <span class="icon">📦</span> Generate from Cache
           </button>
-        ` : ""}
-        ${canAuto ? `
-          <button class="fetch-btn">
-            <span class="icon">📥</span> Fetch &amp; Generate
-          </button>
           <button class="manual-toggle" type="button">or upload CSVs manually ▾</button>
         ` : ""}
-        ${canPartial ? `
-          <div class="partial-fetch-section">
-            <div class="partial-fetch-inputs"></div>
-            <button class="fetch-btn fetch-btn-partial" disabled>
-              <span class="icon">📥</span> Fetch from TroopWebHost &amp; Generate
-            </button>
-          </div>
-          <button class="manual-toggle" type="button">or upload all CSVs manually ▾</button>
-        ` : ""}
-        <div class="manual-section ${canAuto || canPartial ? "hidden" : ""}">
-          ${canAuto || canPartial ? '<div class="manual-section-title">Manual CSV Upload</div>' : ""}
+        <div class="manual-section ${manifest.canGenerateFromCache ? "hidden" : ""}">
+          ${manifest.canGenerateFromCache ? '<div class="manual-section-title">Manual File Upload</div>' : ""}
           <div class="file-inputs"></div>
           <button class="generate-btn" disabled>Generate</button>
         </div>
@@ -440,15 +544,11 @@
     const fileInputsContainer      = card.querySelector(".file-inputs");
     const generateBtn              = card.querySelector(".generate-btn");
     const resultArea               = card.querySelector(".result-area");
-    const fetchBtn                 = card.querySelector(".fetch-btn:not(.fetch-btn-partial)");
-    const fetchBtnPartial          = card.querySelector(".fetch-btn-partial");
     const cacheBtn                 = card.querySelector(".cache-btn");
     const manualToggle             = card.querySelector(".manual-toggle");
     const manualSection            = card.querySelector(".manual-section");
     const optionInputsContainer    = card.querySelector(".option-inputs");
-    const partialFetchInputsContainer = card.querySelector(".partial-fetch-inputs");
 
-    const partialFiles  = {};
     const optionValues  = {};
 
     // ─── Option fields ───
@@ -506,6 +606,34 @@
             optionValues[opt.key] = select.value;
             updateButtonStates();
           });
+        } else if (opt.type === "daterange") {
+          const today = new Date();
+          const defaultStart = isoDate(previousAugustFirst(today));
+          const defaultEnd = isoDate(today);
+          optionValues[opt.key] = { start: defaultStart, end: defaultEnd };
+          wrapper.innerHTML = `
+            <div class="field">
+              <span class="field-label">${escape(opt.label)}${opt.required ? " *" : ""}</span>
+              <span class="field-hint">Defaults to Aug 1 through today - clear both to include every transaction.</span>
+              <div class="daterange-inputs">
+                <label class="daterange-sub">
+                  <span>From</span>
+                  <input type="date" data-part="start" value="${defaultStart}" />
+                </label>
+                <label class="daterange-sub">
+                  <span>To</span>
+                  <input type="date" data-part="end" value="${defaultEnd}" />
+                </label>
+              </div>
+            </div>`;
+          const startInput = wrapper.querySelector('input[data-part="start"]');
+          const endInput = wrapper.querySelector('input[data-part="end"]');
+          const updateRange = () => {
+            optionValues[opt.key] = { start: startInput.value, end: endInput.value };
+            updateButtonStates();
+          };
+          startInput.addEventListener("change", updateRange);
+          endInput.addEventListener("change", updateRange);
         } else if (opt.type === "checkbox") {
           if (opt.default !== undefined) optionValues[opt.key] = opt.default;
           wrapper.innerHTML = `
@@ -536,80 +664,25 @@
 
     function updateButtonStates() {
       const optOk = optionsValid();
-      if (fetchBtn) fetchBtn.disabled = !optOk;
-      if (fetchBtnPartial) {
-        const manualRequired = manifest.inputs.filter(i => i.required && !i.autoFetch).map(i => i.key);
-        fetchBtnPartial.disabled = !optOk || !manualRequired.every(k => partialFiles[k]);
-      }
-      const requiredKeys = manifest.inputs.filter(i => i.required).map(i => i.key);
+      const requiredKeys = cardManualInputs.filter(i => i.required).map(i => i.key);
       generateBtn.disabled = !(optOk && requiredKeys.every(k => selectedFiles[k]));
-    }
-
-    // ─── Partial-fetch file inputs ───
-    if (partialFetchInputsContainer) {
-      manifest.inputs.filter(i => !i.autoFetch).forEach(input => {
-        const fi = document.createElement("div");
-        fi.className = "file-input";
-        fi.innerHTML = `
-          <label class="file-label">${escape(input.label)}${input.required ? " *" : ""}</label>
-          <span class="file-hint">${escape(input.hint || "")}${cacheNoteHTML(input)}</span>
-          <label class="file-drop" data-key="${escape(input.key)}">
-            <span class="file-drop-icon">📁</span>
-            <span class="file-drop-text">Drop CSV here or click to browse</span>
-            <input type="file" accept=".csv" />
-          </label>`;
-        partialFetchInputsContainer.appendChild(fi);
-        const drop = fi.querySelector(".file-drop");
-        const fileInput = fi.querySelector("input[type=file]");
-        const dropText  = fi.querySelector(".file-drop-text");
-        function setPartialFile(file) {
-          if (!file || !file.name.toLowerCase().endsWith(".csv")) return;
-          partialFiles[input.key] = file;
-          drop.classList.add("has-file");
-          dropText.textContent = `✓ ${file.name}`;
-          updateButtonStates();
-        }
-        fileInput.addEventListener("change", e => { if (e.target.files[0]) setPartialFile(e.target.files[0]); });
-        drop.addEventListener("dragover", e => { e.preventDefault(); drop.classList.add("drag-over"); });
-        drop.addEventListener("dragleave", () => drop.classList.remove("drag-over"));
-        drop.addEventListener("drop", e => { e.preventDefault(); drop.classList.remove("drag-over"); if (e.dataTransfer.files[0]) setPartialFile(e.dataTransfer.files[0]); });
-      });
-    }
-
-    // ─── Partial fetch handler ───
-    if (fetchBtnPartial) {
-      fetchBtnPartial.addEventListener("click", async () => {
-        fetchBtnPartial.disabled = true;
-        showResult(resultArea, "working", `<span class="spinner"></span>Fetching from TroopWebHost &amp; generating…`);
-        try {
-          const formData = new FormData();
-          Object.entries(partialFiles).forEach(([k, f]) => formData.append(k, f));
-          if (Object.keys(optionValues).length) formData.append("options", JSON.stringify(optionValues));
-          const res = await fetch(`/api/reports/${manifest.id}/fetch-and-generate`, { method: "POST", body: formData });
-          await handleResponse(res, resultArea);
-        } catch (err) {
-          showResult(resultArea, "error", `Error: ${escape(err.message)}`);
-        } finally {
-          fetchBtnPartial.disabled = false;
-          updateButtonStates();
-        }
-      });
     }
 
     // ─── Manual file inputs ───
     const selectedFiles = {};
     updateButtonStates();
 
-    manifest.inputs.forEach(input => {
+    cardManualInputs.forEach(input => {
+      const accept = input.accept || ".csv";
       const fi = document.createElement("div");
       fi.className = "file-input";
       fi.innerHTML = `
         <label class="file-label">${escape(input.label)}${input.required ? " *" : ""}</label>
-        <span class="file-hint">${escape(input.hint || "")}${cacheNoteHTML(input)}</span>
+        <span class="file-hint">${escape(input.hint || "")}</span>
         <label class="file-drop" data-key="${escape(input.key)}">
           <span class="file-drop-icon">📁</span>
-          <span class="file-drop-text">Drop CSV here or click to browse</span>
-          <input type="file" accept=".csv" data-key="${escape(input.key)}" />
+          <span class="file-drop-text">Drop ${escape(accept.replace(".", "").toUpperCase())} here or click to browse</span>
+          <input type="file" accept="${escape(accept)}" data-key="${escape(input.key)}" />
         </label>
       `;
       fileInputsContainer.appendChild(fi);
@@ -618,8 +691,8 @@
       const dropText  = fi.querySelector(".file-drop-text");
       function setFile(file) {
         if (!file) return;
-        if (!file.name.toLowerCase().endsWith(".csv")) {
-          showResult(resultArea, "error", "Please select a .csv file.");
+        if (!file.name.toLowerCase().endsWith(accept)) {
+          showResult(resultArea, "error", `Please select a ${accept} file.`);
           return;
         }
         selectedFiles[input.key] = file;
@@ -640,7 +713,14 @@
       try {
         const formData = new FormData();
         Object.entries(selectedFiles).forEach(([k, f]) => formData.append(k, f));
-        Object.entries(optionValues).forEach(([k, v]) => formData.append(k, v));
+        // FormData stringifies everything via String(v) - fine for the
+        // primitive option types (text/radio/select/checkbox), but would
+        // silently mangle an object-valued option (e.g. daterange's
+        // {start,end}) into the literal text "[object Object]". JSON-encode
+        // those explicitly; server.js's manual-upload route decodes them
+        // back by the same opt.type check.
+        Object.entries(optionValues).forEach(([k, v]) =>
+          formData.append(k, typeof v === "object" && v !== null ? JSON.stringify(v) : v));
         const res = await fetch(`/api/reports/${manifest.id}/generate`, { method: "POST", body: formData });
         await handleResponse(res, resultArea);
       } catch (err) {
@@ -656,32 +736,7 @@
         cacheBtn.disabled = true;
         showResult(resultArea, "working", `<span class="spinner"></span>Generating from cached data…`);
         try {
-          const res = await fetch(`/api/reports/${manifest.id}/fetch-and-generate`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ options: optionValues, useCache: true }),
-          });
-          await handleResponse(res, resultArea);
-        } catch (err) {
-          showResult(resultArea, "error", `Error: ${escape(err.message)}`);
-        } finally {
-          cacheBtn.disabled = !cacheReady;
-        }
-      });
-    }
-
-    // ─── Fetch & Generate (always live-fetches from TroopWebHost) ───
-    if (fetchBtn) {
-      fetchBtn.addEventListener("click", async () => {
-        fetchBtn.disabled = true;
-        const progressEl = document.createElement("div");
-        progressEl.className = "progress-step";
-        showResult(resultArea, "working", `<span class="spinner"></span>Fetching CSVs from TroopWebHost…`);
-        resultArea.querySelector(".result").appendChild(progressEl);
-        const numFiles = manifest.inputs.filter(i => i.required && i.autoFetch).length;
-        progressEl.textContent = `Downloading ${numFiles} report${numFiles === 1 ? "" : "s"} — this can take 20-40 seconds.`;
-        try {
-          const res = await fetch(`/api/reports/${manifest.id}/fetch-and-generate`, {
+          const res = await fetch(`/api/reports/${manifest.id}/generate-from-cache`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ options: optionValues }),
@@ -690,7 +745,7 @@
         } catch (err) {
           showResult(resultArea, "error", `Error: ${escape(err.message)}`);
         } finally {
-          fetchBtn.disabled = false;
+          cacheBtn.disabled = !cacheReady;
         }
       });
     }

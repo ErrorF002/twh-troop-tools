@@ -48,7 +48,7 @@ const { exec } = require("child_process");
 
 const twhSession = require("./twh/session");
 const { login: twhLogin } = require("./twh/login");
-const { downloadReport: twhDownload } = require("./twh/downloads");
+const { downloadReport: twhDownload, RECIPES: twhRecipes } = require("./twh/downloads");
 const settings   = require("./settings");
 const cache      = require("./cache");
 const workbooksRouter = require("./routes/workbooks");
@@ -81,6 +81,22 @@ fs.readdirSync(REPORTS_DIR)
     reports[mod.manifest.id] = mod;
     console.log(`✓ Loaded report: ${mod.manifest.id} (${mod.manifest.name})`);
   });
+
+// Data sources that are cacheable but have no TroopWebHost auto-download
+// (e.g. my.scouting.org exports) - manual upload is their only refresh
+// path. Surfaced once at the top of the dashboard instead of buried in
+// whichever report card happens to use them, and deduped by cacheKey in
+// case more than one report ever references the same source.
+function collectManualSources() {
+  const seen = new Map();
+  Object.values(reports).forEach(r => {
+    r.manifest.inputs.forEach(i => {
+      if (i.twhReport || !i.cacheKey || i.globalUpload === false) return;
+      if (!seen.has(i.cacheKey)) seen.set(i.cacheKey, { cacheKey: i.cacheKey, label: i.label, hint: i.hint, accept: i.accept });
+    });
+  });
+  return Array.from(seen.values());
+}
 
 // ═══════════════════════════════ FILE LOCATIONS ════════════════════════
 const TEMP_DIR   = path.join(os.tmpdir(), "troop-tools-uploads");
@@ -143,6 +159,9 @@ async function generateAndStream(report, inputs, res, options = {}) {
     if (result.csvFileName) {
       response.downloads.push({ label: "Download CSV", url: `/download/${result.csvFileName}` });
     }
+    if (result.oalmFileName) {
+      response.downloads.push({ label: "Download OALM Import (.xlsx)", url: `/download/${result.oalmFileName}` });
+    }
     return res.json(response);
   }
 
@@ -174,7 +193,70 @@ app.get("/api/version", (req, res) => {
 
 // ═══════════════════════════════ CACHE ══════════════════════════════════
 app.get("/api/cache/status", (req, res) => {
-  res.json({ staleDays: cache.STALE_DAYS, sources: cache.allStatus() });
+  res.json({ staleDays: cache.STALE_DAYS, sources: cache.allStatus(), lastPull: cache.lastPullStatus() });
+});
+
+// Pulls every known TroopWebHost report in one go and archives them
+// together as one dated snapshot, so "the troop's data as of today" means
+// the same moment across every report instead of whichever CSV happened to
+// get fetched most recently. Requires an active TWH session; each recipe
+// is fetched in turn and a failure on one doesn't stop the rest.
+app.post("/api/cache/pull-all", async (req, res) => {
+  if (!twhSession.isActive()) {
+    return res.status(401).json({ error: "Not logged in to TroopWebHost", needsLogin: true });
+  }
+
+  const results = [];
+  for (const recipeId of Object.keys(twhRecipes)) {
+    let csvPath;
+    try {
+      console.log(`▶ Pulling ${recipeId} from TroopWebHost...`);
+      csvPath = await twhDownload(twhSession.page, recipeId);
+      twhSession.touch();
+      cache.recordPull(recipeId, csvPath);
+      results.push({ recipeId, success: true });
+    } catch (err) {
+      console.error(`✗ Pull failed for ${recipeId}:`, err.message);
+      results.push({ recipeId, success: false, error: err.message });
+    } finally {
+      if (csvPath) { try { fs.unlinkSync(csvPath); } catch {} }
+    }
+  }
+
+  const failed = results.filter(r => !r.success);
+  res.json({
+    success: failed.length === 0,
+    results,
+    lastPull: cache.lastPullStatus(),
+  });
+});
+
+// Manual (non-TWH) data sources, e.g. my.scouting.org - see
+// collectManualSources() above. The dashboard renders one upload slot per
+// source, up top alongside Refresh Data, instead of inside whichever
+// report card happens to use it.
+app.get("/api/manual-sources", (req, res) => {
+  res.json(collectManualSources().map(s => ({ ...s, status: cache.status(s.cacheKey) })));
+});
+
+app.post("/api/cache/manual-upload", (req, res) => {
+  upload.single("file")(req, res, (err) => {
+    if (err) return res.status(400).json({ error: err.message });
+
+    const cacheKey = (req.body && req.body.cacheKey || "").trim();
+    const known = collectManualSources().some(s => s.cacheKey === cacheKey);
+    if (!known) return res.status(400).json({ error: `Unknown manual data source: ${cacheKey}` });
+    if (!req.file) return res.status(400).json({ error: "No file uploaded" });
+
+    try {
+      cache.store(cacheKey, req.file.path);
+      res.json({ success: true, status: cache.status(cacheKey) });
+    } catch (e) {
+      res.status(500).json({ error: e.message });
+    } finally {
+      try { fs.unlinkSync(req.file.path); } catch {}
+    }
+  });
 });
 
 // ═══════════════════════════════ SETTINGS ══════════════════════════════
@@ -210,8 +292,8 @@ app.get("/api/reports", (req, res) => {
         label: i.label,
         hint: i.hint,
         required: i.required,
-        autoFetch: !!i.twhReport,
         cacheKey: resolveCacheKey(i),
+        accept: i.accept,
       })),
       options: (m.options || []).map(o => ({
         key: o.key,
@@ -222,9 +304,6 @@ app.get("/api/reports", (req, res) => {
         default: o.default,
         choices: o.choices,
       })),
-      canAutoFetch: m.inputs.filter(i => i.required).every(i => !!i.twhReport),
-      canPartialFetch: m.inputs.some(i => i.required && !!i.twhReport) &&
-                       m.inputs.some(i => i.required && !i.twhReport),
       canGenerateFromCache: m.inputs.filter(i => i.required).every(i => !!resolveCacheKey(i)),
     };
   });
@@ -268,109 +347,51 @@ app.post("/api/auth/logout", async (req, res) => {
   }
 });
 
-// ═══════════════════════════════ AUTO-FETCH + GENERATE ═════════════════
-// Handles both full auto-fetch (all inputs from TWH) and partial fetch
-// (some from TWH, others uploaded as files in the same multipart request).
-app.post("/api/reports/:id/fetch-and-generate", (req, res) => {
+// ═══════════════════════════════ GENERATE FROM CACHE ═══════════════════
+// Every report now sources TroopWebHost data from the shared cache, kept
+// current by the dashboard's "Refresh Data" pull (see /api/cache/pull-all)
+// rather than each report fetching its own copy live. This route builds
+// every input straight from cache - no TroopWebHost traffic, no file
+// upload. (Per-report live fetching was removed along with the "Fetch &
+// Generate" / "Fetch from TroopWebHost & Generate" buttons that drove it -
+// see /api/reports/:id/generate for the manual-upload fallback path.)
+app.post("/api/reports/:id/generate-from-cache", async (req, res) => {
   const report = reports[req.params.id];
   if (!report) return res.status(404).json({ error: "Unknown report" });
 
-  // Accept any manual-upload fields alongside the fetch
-  const manualFields = report.manifest.inputs
-    .filter(i => !i.twhReport)
-    .map(i => ({ name: i.key, maxCount: 1 }));
+  const options = (req.body && req.body.options) || {};
 
-  upload.fields(manualFields)(req, res, async (err) => {
-    if (err) return res.status(400).json({ error: err.message });
-
-    // Options come in the body (may be a JSON string if multipart)
-    let options = {};
-    try {
-      options = req.body.options
-        ? (typeof req.body.options === "string" ? JSON.parse(req.body.options) : req.body.options)
-        : {};
-    } catch {}
-    // "Generate from Cache" button: read every cacheable input straight from
-    // the local cache, no TroopWebHost traffic at all. "Fetch and Generate"
-    // (useCache falsy) always does a live fetch, same as before caching
-    // existed, and refreshes the cache with the result.
-    const useCache = req.body.useCache === true || req.body.useCache === "true";
-
-    // Validate required options
-    if (report.manifest.options) {
-      for (const opt of report.manifest.options) {
-        if (opt.required && !options[opt.key]) {
-          return res.status(400).json({ error: `"${opt.label}" is required` });
-        }
+  if (report.manifest.options) {
+    for (const opt of report.manifest.options) {
+      if (opt.required && !options[opt.key]) {
+        return res.status(400).json({ error: `"${opt.label}" is required` });
       }
     }
+  }
 
-    if (useCache) {
-      const uncached = report.manifest.inputs.filter(i =>
-        i.required && (!resolveCacheKey(i) || !cache.isFresh(resolveCacheKey(i)))
-      );
-      if (uncached.length) {
-        return res.status(400).json({
-          error: `No fresh cached copy available for: ${uncached.map(i => i.label).join(", ")}`,
-        });
-      }
-    } else if (!twhSession.isActive()) {
-      return res.status(401).json({ error: "Not logged in to TroopWebHost", needsLogin: true });
+  const uncached = report.manifest.inputs.filter(i =>
+    i.required && (!resolveCacheKey(i) || !cache.isFresh(resolveCacheKey(i)))
+  );
+  if (uncached.length) {
+    return res.status(400).json({
+      error: `No fresh cached copy available for: ${uncached.map(i => i.label).join(", ")}. Try Refresh Data.`,
+    });
+  }
+
+  try {
+    const inputs = {};
+    for (const inputSpec of report.manifest.inputs) {
+      const cacheKey = resolveCacheKey(inputSpec);
+      if (!cacheKey || !cache.status(cacheKey)) continue; // optional input, nothing cached - skip
+      inputs[inputSpec.key] = cache.csvFilePath(cacheKey);
     }
 
-    const fetchedFiles = [];
-    const tempFilesToCleanup = [];
-
-    try {
-      const inputs = {};
-
-      for (const inputSpec of report.manifest.inputs) {
-        const cacheKey = resolveCacheKey(inputSpec);
-
-        if (useCache && cacheKey) {
-          const st = cache.status(cacheKey);
-          console.log(`▶ Using cached ${cacheKey} (${st.ageDays}d old)`);
-          inputs[inputSpec.key] = cache.csvFilePath(cacheKey);
-          continue;
-        }
-
-        if (inputSpec.twhReport) {
-          // Fetch this one from TroopWebHost
-          console.log(`▶ Fetching ${inputSpec.twhReport} from TroopWebHost...`);
-          const csvPath = await twhDownload(twhSession.page, inputSpec.twhReport);
-          inputs[inputSpec.key] = csvPath;
-          fetchedFiles.push(csvPath);
-          twhSession.touch();
-          try { cache.store(inputSpec.twhReport, csvPath); } catch (e) { console.warn("Cache write failed:", e.message); }
-        } else {
-          // Expect this one as an uploaded file
-          const fileArr = req.files && req.files[inputSpec.key];
-          if (inputSpec.required && (!fileArr || fileArr.length === 0)) {
-            return res.status(400).json({ error: `Missing required file: ${inputSpec.label}` });
-          }
-          if (fileArr && fileArr.length > 0) {
-            inputs[inputSpec.key] = fileArr[0].path;
-            tempFilesToCleanup.push(fileArr[0].path);
-            if (cacheKey) {
-              try { cache.store(cacheKey, fileArr[0].path); } catch (e) { console.warn("Cache write failed:", e.message); }
-            }
-          }
-        }
-      }
-
-      console.log(`▶ Generating ${report.manifest.id}...`);
-      await generateAndStream(report, inputs, res, options);
-    } catch (err) {
-      console.error("✗ Auto-fetch failed:", err.message);
-      const needsLogin = /not logged in|session/i.test(err.message);
-      if (!res.headersSent) {
-        res.status(500).json({ error: err.message, needsLogin });
-      }
-    } finally {
-      fetchedFiles.forEach(p => { try { fs.unlinkSync(p); } catch {} });
-      tempFilesToCleanup.forEach(p => { try { fs.unlinkSync(p); } catch {} });
-    }
-  });
+    console.log(`▶ Generating ${report.manifest.id} from cache...`);
+    await generateAndStream(report, inputs, res, options);
+  } catch (err) {
+    console.error("✗ Generate from cache failed:", err.message);
+    if (!res.headersSent) res.status(500).json({ error: err.message });
+  }
 });
 
 // ═══════════════════════════════ MANUAL UPLOAD + GENERATE ══════════════
@@ -395,6 +416,13 @@ app.post("/api/reports/:id/generate", (req, res) => {
         for (const opt of report.manifest.options) {
           if (req.body && req.body[opt.key] !== undefined) {
             options[opt.key] = req.body[opt.key];
+            // Object-valued option types (e.g. daterange's {start,end}) come
+            // through FormData as a JSON string - see app.js's generate
+            // handler. Every other option type is already a plain string/
+            // bool, so this is scoped to just the types that need it.
+            if (opt.type === "daterange") {
+              try { options[opt.key] = JSON.parse(options[opt.key]); } catch { options[opt.key] = { start: "", end: "" }; }
+            }
           }
           if (opt.required && !options[opt.key]) {
             return res.status(400).json({ error: `"${opt.label}" is required` });
@@ -403,16 +431,27 @@ app.post("/api/reports/:id/generate", (req, res) => {
       }
       for (const input of report.manifest.inputs) {
         const fileArr = req.files && req.files[input.key];
-        if (input.required && (!fileArr || fileArr.length === 0)) {
-          return res.status(400).json({ error: `Missing required file: ${input.label}` });
-        }
+        const cacheKey = resolveCacheKey(input);
+
         if (fileArr && fileArr.length > 0) {
           inputs[input.key] = fileArr[0].path;
           tempFilesToCleanup.push(fileArr[0].path);
-          const cacheKey = resolveCacheKey(input);
           if (cacheKey) {
             try { cache.store(cacheKey, fileArr[0].path); } catch (e) { console.warn("Cache write failed:", e.message); }
           }
+          continue;
+        }
+
+        // Nothing uploaded for this one this time - fall back to whatever's
+        // cached (from Refresh Data or a prior upload) so overriding one
+        // input doesn't force re-uploading every other one too.
+        if (cacheKey && cache.status(cacheKey)) {
+          inputs[input.key] = cache.csvFilePath(cacheKey);
+          continue;
+        }
+
+        if (input.required) {
+          return res.status(400).json({ error: `Missing file: ${input.label} (no upload and no cached copy available)` });
         }
       }
 
