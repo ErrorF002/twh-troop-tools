@@ -14,7 +14,8 @@
     "workbook": "node bin/generate-workbook.js",
     "workbook:new": "node bin/new-badge.js",
     "workbook:all": "node bin/generate-workbook.js --all",
-    "test:workbook": "node --test test/workbook.test.js"
+    "test:workbook": "node --test test/workbook.test.js",
+    "test:campout": "node --test test/campout.test.js"
   },
   "pkg": {
     "scripts": [

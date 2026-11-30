@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Campout Packet - Troop Tools</title>
+<link rel="stylesheet" href="/style.css" />
+<link rel="stylesheet" href="/campouts.css" />
+</head>
+<body>
+<header>
+  <div class="header-inner">
+    <div class="brand">
+      <span class="brand-mark">⚜</span>
+      <h1>Troop Tools</h1>
+    </div>
+    <p class="tagline">Campout Packet</p>
+    <div class="header-right">
+      <a href="/" class="link-btn" style="color:var(--tan-light)">← Back to dashboard</a>
+    </div>
+  </div>
+</header>
+
+<main class="co-main">
+  <p class="co-intro">
+    Pick an upcoming campout from TroopWebHost (or enter one by hand), fill in what TroopWebHost doesn't have,
+    and get the parent info sheet with packing list as a Word doc. Upload it to Drive to open in Google Docs;
+    export the PDF yourself after any edits. Only event and location details are read from TroopWebHost, never attendees.
+  </p>
+
+  <div id="co-message" class="co-message hidden"></div>
+
+  <!-- 1. Event picker -->
+  <section class="co-card">
+    <h2>1. Event</h2>
+    <div class="co-row co-row-picker">
+      <label class="co-field co-grow">
+        <span class="co-label">Upcoming campouts from TroopWebHost</span>
+        <select id="event-select" disabled><option value="">Loading…</option></select>
+      </label>
+      <button type="button" id="reload-events" class="co-btn co-btn-secondary">↻ Reload</button>
+    </div>
+    <p id="twh-note" class="co-hint"></p>
+
+    <div class="co-grid">
+      <label class="co-field co-span2"><span class="co-label">Event name</span><input type="text" id="eventName" /></label>
+      <label class="co-field"><span class="co-label">Start date</span><input type="date" id="startDate" /></label>
+      <label class="co-field"><span class="co-label">End date</span><input type="date" id="endDate" /></label>
+      <label class="co-field"><span class="co-label">Muster time</span><input type="text" id="musterTime" placeholder="6:00 PM" /></label>
+      <label class="co-field"><span class="co-label">Depart time</span><input type="text" id="departTime" placeholder="6:30 PM" /></label>
+      <label class="co-field"><span class="co-label">Return time (approx.)</span><input type="text" id="returnTime" placeholder="12:00 PM" /></label>
+    </div>
+  </section>
+
+  <!-- 2. Destination -->
+  <section class="co-card">
+    <h2>2. Destination</h2>
+    <div class="co-grid">
+      <label class="co-field co-span2"><span class="co-label">Park / location name</span><input type="text" id="locationName" /></label>
+      <label class="co-field co-span2"><span class="co-label">Address</span><input type="text" id="locationAddress" /></label>
+      <label class="co-field co-span4">
+        <span class="co-label">Google Maps link for the campsite</span>
+        <input type="text" id="mapLink" placeholder="Paste a Google Maps link" />
+        <span class="co-hint" id="map-note">Filled from TroopWebHost's map pin. It drives the directions link and the weather. In Google Maps, use Share, then Copy link.</span>
+      </label>
+      <div class="co-field co-span2">
+        <span class="co-label">Drive time from the meeting place</span>
+        <div class="co-inline">
+          <input type="number" id="driveMinutes" min="0" step="5" placeholder="minutes" />
+          <button type="button" id="estimate-drive" class="co-btn co-btn-secondary">Estimate</button>
+          <a id="directions-link" class="co-btn co-btn-secondary hidden" target="_blank" rel="noopener">Open directions ↗</a>
+        </div>
+        <span class="co-hint" id="eta-note">Filled in automatically once the campsite is known. It's a free-flow estimate (no live traffic), so check it against the directions link. Your own number is remembered for this park.</span>
+      </div>
+      <label class="co-field"><span class="co-label">ETA (auto, or type your own)</span><input type="text" id="eta" placeholder="auto" /></label>
+    </div>
+  </section>
+
+  <!-- 3. Camp details -->
+  <section class="co-card">
+    <h2>3. Camp details</h2>
+    <div class="co-grid">
+      <label class="co-field co-span2"><span class="co-label">Campsites</span><input type="text" id="campsites" placeholder="e.g. 330, 332, 333" /></label>
+      <label class="co-field"><span class="co-label">Gate code (optional)</span><input type="text" id="gateCode" /></label>
+      <label class="co-field">
+        <span class="co-label">Burn ban</span>
+        <select id="burnBan">
+          <option value="unknown">Not checked (not mentioned)</option>
+          <option value="yes">Burn ban in effect</option>
+          <option value="no">No burn ban in effect</option>
+        </select>
+      </label>
+      <label class="co-field co-span2"><span class="co-label">Food</span><input type="text" id="food" placeholder="(chosen from the activities below)" /></label>
+      <label class="co-field co-span2"><span class="co-label">Dress code</span><input type="text" id="dressCode" /></label>
+      <label class="co-field co-span4">
+        <span class="co-label">Park warnings (remembered for this park)</span>
+        <textarea id="venueWarnings" rows="2" placeholder="One per line, e.g. lots of mesquite - flats are likely off the dirt roads"></textarea>
+      </label>
+    </div>
+  </section>
+
+  <!-- 4. Activities -->
+  <section class="co-card">
+    <h2>4. Activities</h2>
+    <p class="co-hint">Guessed from the event name. Each one adds to the packing list, the Saturday schedule and the Details. Tick whatever fits. The gear, wording and weather rules behind these are yours to change: <a href="/campouts/packing" target="_blank" rel="noopener">Edit packing lists ↗</a></p>
+    <div id="activity-list" class="co-checks"></div>
+    <div class="co-grid">
+      <label class="co-field co-span4">
+        <span class="co-label">Saturday activity list (one per line)</span>
+        <textarea id="saturdayItems" rows="4"></textarea>
+      </label>
+    </div>
+  </section>
+
+  <!-- 5. Weather -->
+  <section class="co-card">
+    <h2>5. Weather</h2>
+    <div class="co-row">
+      <button type="button" id="fetch-weather" class="co-btn co-btn-secondary">Get typical weather</button>
+      <span id="weather-status" class="co-hint"></span>
+    </div>
+    <div class="co-grid">
+      <label class="co-field co-span4"><span class="co-label">Weather text</span><textarea id="weatherText" rows="3"></textarea></label>
+      <label class="co-field co-span4"><span class="co-label">Live forecast link</span><input type="text" id="forecastUrl" /></label>
+    </div>
+    <input type="hidden" id="weatherHighF" /><input type="hidden" id="weatherLowF" />
+  </section>
+
+  <!-- 6. Notes & extras -->
+  <section class="co-card">
+    <h2>6. Details, extras</h2>
+    <div class="co-grid">
+      <label class="co-field co-span4">
+        <span class="co-label">Notes for the Details section</span>
+        <textarea id="notes" rows="5" placeholder="Filled from the TroopWebHost description. Separate paragraphs with a blank line."></textarea>
+      </label>
+      <label class="co-field co-span4">
+        <span class="co-label">Outing-specific bullets (optional, one per line)</span>
+        <textarea id="extraOuting" rows="3"></textarea>
+      </label>
+      <label class="co-field co-span2">
+        <span class="co-label">Extra packing items (one per line)</span>
+        <textarea id="extraPacking" rows="3"></textarea>
+      </label>
+      <label class="co-field co-span2">
+        <span class="co-label">Packing items to leave out (one per line)</span>
+        <textarea id="removePacking" rows="3"></textarea>
+      </label>
+    </div>
+  </section>
+
+  <!-- Actions -->
+  <section class="co-card co-actions">
+    <label class="co-check"><input type="checkbox" id="remember" checked /> Remember this park's drive time and warnings</label>
+    <div class="co-row">
+      <button type="button" id="btn-preview" class="co-btn co-btn-secondary">Preview</button>
+      <button type="button" id="btn-copy" class="co-btn co-btn-secondary">Copy for TroopWebHost</button>
+      <button type="button" id="btn-save" class="co-btn co-btn-primary">Save to folder</button>
+      <button type="button" id="btn-docx" class="co-btn co-btn-secondary">Download Word doc</button>
+    </div>
+    <p class="co-hint" id="save-note"></p>
+    <p class="co-hint">Preview shows the whole packet. "Copy for TroopWebHost" copies everything except the packing list, formatted, ready to paste into the event description. The packing list is in the Word doc.</p>
+    <div id="preview" class="co-preview hidden"></div>
+  </section>
+
+  <!-- Settings -->
+  <details id="settings-panel" class="co-card co-settings">
+    <summary>Campout settings (your troop's meeting place and standard wording)</summary>
+    <p class="co-hint">Saved on this computer only. These fill the Departure, Return, Dress Code and schedule lines for every campout.</p>
+    <div class="co-grid">
+      <label class="co-field co-span4"><span class="co-label">Meeting place (full description)</span><input type="text" id="s-musterName" placeholder="e.g. Anytown Walmart parking lot, Lawn and Garden side" /></label>
+      <label class="co-field"><span class="co-label">Short name (for the schedule)</span><input type="text" id="s-musterShort" placeholder="Walmart" /></label>
+      <label class="co-field"><span class="co-label">Group chat name</span><input type="text" id="s-chatApp" placeholder="GroupMe" /></label>
+      <label class="co-field co-span4">
+        <span class="co-label">Meeting place: Google Maps link</span>
+        <input type="text" id="s-musterMapUrl" placeholder="Paste the Google Maps link for the meeting place" />
+        <span class="co-hint" id="s-map-note"></span>
+      </label>
+      <div class="co-field co-span4">
+        <label for="s-saveFolder" class="co-label">Save folder (your Google Drive folder)</label>
+        <input type="text" id="s-saveFolder" placeholder="e.g. G:\My Drive\Scouts\Campouts" />
+        <span class="co-hint" id="s-folder-note">"Save to folder" writes the Word doc here. Point it at a folder inside Google Drive for desktop and it syncs to Drive by itself. An existing file is never overwritten.</span>
+        <div id="s-folder-suggestions" class="co-row"></div>
+      </div>
+      <label class="co-field"><span class="co-label">Muster time</span><input type="text" id="s-musterTime" /></label>
+      <label class="co-field"><span class="co-label">Depart time</span><input type="text" id="s-departTime" /></label>
+      <label class="co-field"><span class="co-label">Quiet time</span><input type="text" id="s-quietTime" /></label>
+      <label class="co-field co-span3"><span class="co-label">Default dress code</span><input type="text" id="s-dressCode" /></label>
+      <label class="co-field co-span4"><span class="co-label">Cancellation policy wording</span><textarea id="s-cancellationPolicy" rows="3"></textarea></label>
+    </div>
+    <div class="co-row">
+      <button type="button" id="btn-save-settings" class="co-btn co-btn-primary">Save settings</button>
+      <span id="settings-status" class="co-hint"></span>
+    </div>
+  </details>
+</main>
+
+<script src="/campouts.js"></script>
+</body>
+</html>

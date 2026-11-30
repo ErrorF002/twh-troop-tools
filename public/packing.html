@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Packing Lists - Troop Tools</title>
+<link rel="stylesheet" href="/style.css" />
+<link rel="stylesheet" href="/campouts.css" />
+</head>
+<body>
+<header>
+  <div class="header-inner">
+    <div class="brand">
+      <span class="brand-mark">⚜</span>
+      <h1>Troop Tools</h1>
+    </div>
+    <p class="tagline">Packing list editor</p>
+    <div class="header-right">
+      <a href="/campouts" class="link-btn" style="color:var(--tan-light)">← Back to Campout Packet</a>
+    </div>
+  </div>
+</header>
+
+<main class="co-main">
+  <p class="co-intro">
+    Everything the Campout Packet puts on a packing list comes from here: the base list every campout starts with,
+    the extras each activity adds, and the weather rules. Change anything and it applies to the <strong>next</strong> packet you build.
+    Saved on this computer only.
+  </p>
+  <div class="co-card co-help">
+    <strong>How to write a list</strong>
+    <ul>
+      <li>One item per line.</li>
+      <li>Start a line with <code>-</code> to make it a sub-bullet of the line above (for example, the requirements under Swimwear).</li>
+      <li><code>{n}</code> becomes the number of nights (never less than 2), so <code>Socks x{n}</code> reads "Socks x3" on a three-night campout.
+          <code>{nights}</code> is the actual number of nights.</li>
+      <li><strong>Reset</strong> puts a list back to the built-in version. A list you have edited keeps your version, even when a later update improves the built-in one.</li>
+    </ul>
+  </div>
+
+  <div id="pk-message" class="co-message hidden"></div>
+
+  <div class="co-tabs" role="tablist">
+    <button type="button" class="co-tab active" data-tab="base">Base list</button>
+    <button type="button" class="co-tab" data-tab="activities">Activities</button>
+    <button type="button" class="co-tab" data-tab="weather">Weather rules</button>
+  </div>
+
+  <section id="tab-base"></section>
+  <section id="tab-activities" class="hidden"></section>
+  <section id="tab-weather" class="hidden"></section>
+</main>
+
+<script src="/packing.js"></script>
+</body>
+</html>

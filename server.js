@@ -52,6 +52,7 @@ const { downloadReport: twhDownload, RECIPES: twhRecipes } = require("./twh/down
 const settings   = require("./settings");
 const cache      = require("./cache");
 const workbooksRouter = require("./routes/workbooks");
+const campoutsRouter  = require("./routes/campouts");
 const { version: APP_VERSION } = require("./package.json");
 
 // A manifest input's cache slot: the TWH report id for TWH-backed inputs,
@@ -277,6 +278,14 @@ app.post("/api/settings", (req, res) => {
 // Standalone paste-in tool, not part of the report system: no manifest, no
 // TWH data. See routes/workbooks.js.
 app.use("/workbooks", workbooksRouter);
+
+// ═══════════════════════════════ CAMPOUT PACKET ════════════════════════
+// Standalone page + API, also outside the report system (its inputs are a
+// form, not CSVs). Reads TroopWebHost event/location fields only - never
+// attendees. See routes/campouts.js and lib/campout/.
+app.use("/api/campouts", campoutsRouter);
+app.get("/campouts", (req, res) => res.sendFile(path.join(PUBLIC_DIR, "campouts.html")));
+app.get("/campouts/packing", (req, res) => res.sendFile(path.join(PUBLIC_DIR, "packing.html")));
 
 // ═══════════════════════════════ REPORT LISTING ════════════════════════
 app.get("/api/reports", (req, res) => {

@@ -279,7 +279,15 @@
     { label: "Review", ids: ["reconciliation", "roster-audit"] },
     { label: "Plan",   ids: ["advancement", "merit-badges", "merit-badge-search", "patrol-balance", "oa-eligible"] },
     { label: "Data",   ids: ["contacts", "health"] },
-    { label: "Activities", ids: ["vehicle-occupants"] },
+    { label: "Activities", ids: ["vehicle-occupants"], links: [
+      {
+        id: "campout-packet",
+        icon: "🏕️",
+        name: "Campout Packet",
+        description: "Pick an upcoming campout from TroopWebHost and build the parent info sheet and packing list as a Word doc. Reads event and location details only, never attendees.",
+        href: "/campouts",
+      },
+    ] },
     { label: "Treasurer", ids: ["treasurer"] },
     { label: "Experimental", links: [
       {

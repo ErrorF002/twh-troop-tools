@@ -1,0 +1,177 @@
+/* Campout Packet page. Builds on style.css's tokens (OD green / tan / cub blue). */
+
+.co-main { max-width: 960px; }
+
+.co-intro {
+  font-size: 0.92rem;
+  color: var(--text-mid);
+  margin-bottom: 1.25rem;
+  line-height: 1.55;
+}
+
+.co-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+  padding: 1.25rem 1.5rem 1.4rem;
+  margin-bottom: 1.1rem;
+}
+
+.co-card h2 {
+  font-size: 1.05rem;
+  color: var(--od-green-dark);
+  margin-bottom: 0.85rem;
+}
+
+.co-message {
+  padding: 0.7rem 1rem;
+  border-radius: 6px;
+  margin-bottom: 1rem;
+  font-size: 0.9rem;
+  border: 1px solid var(--border);
+  background: var(--tan-light);
+}
+.co-message.error   { background: #FBE9E7; border-color: #E6A99F; color: #7A231A; }
+.co-message.success { background: #E6F2E6; border-color: #A9CFA9; color: #1B4D1E; }
+
+.co-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.85rem 1rem;
+}
+.co-span2 { grid-column: span 2; }
+.co-span3 { grid-column: span 3; }
+.co-span4 { grid-column: span 4; }
+
+.co-field { display: block; min-width: 0; }
+.co-label {
+  display: block;
+  font-weight: 600;
+  font-size: 0.82rem;
+  color: var(--text-dark);
+  margin-bottom: 0.2rem;
+}
+.co-hint {
+  display: block;
+  font-size: 0.78rem;
+  color: var(--text-mid);
+  font-style: italic;
+  line-height: 1.4;
+  margin-top: 0.25rem;
+}
+
+.co-field input[type="text"],
+.co-field input[type="date"],
+.co-field input[type="number"],
+.co-field select,
+.co-field textarea {
+  width: 100%;
+  padding: 0.5rem 0.65rem;
+  font-size: 0.92rem;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: #fff;
+  color: var(--text-dark);
+  font-family: inherit;
+}
+.co-field textarea { resize: vertical; line-height: 1.45; }
+.co-field input:focus,
+.co-field select:focus,
+.co-field textarea:focus {
+  outline: none;
+  border-color: var(--od-green);
+  box-shadow: 0 0 0 3px rgba(58, 79, 42, 0.15);
+}
+
+.co-row { display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap; margin: 0.4rem 0 0.6rem; }
+.co-row-picker { align-items: flex-end; margin-top: 0; }
+.co-grow { flex: 1; min-width: 240px; }
+.co-inline { display: flex; gap: 0.6rem; align-items: center; }
+.co-inline input { max-width: 9rem; }
+
+.co-btn {
+  display: inline-block;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 0.55rem 1rem;
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: none;
+  font-family: inherit;
+  white-space: nowrap;
+}
+.co-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+.co-btn-primary { background: var(--cub-blue); color: #fff; }
+.co-btn-primary:hover:not(:disabled) { background: var(--cub-blue-light); }
+.co-btn-secondary { background: #fff; color: var(--od-green-dark); border-color: var(--od-green-light); }
+.co-btn-secondary:hover:not(:disabled) { background: var(--tan-light); }
+
+.co-checks {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 0.35rem 1rem;
+  margin: 0.4rem 0 1rem;
+}
+.co-check { display: flex; gap: 0.5rem; align-items: center; font-size: 0.9rem; cursor: pointer; }
+.co-check input { accent-color: var(--od-green); width: 1rem; height: 1rem; }
+
+.co-actions .co-row { margin-top: 0.9rem; }
+.co-preview {
+  margin-top: 1rem;
+  padding: 1rem 1.25rem;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  background: #FFFEFA;
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+.co-preview h3 { color: var(--od-green-dark); font-size: 1rem; margin: 0.8rem 0 0.3rem; }
+.co-preview h3:first-child { margin-top: 0; }
+.co-preview ul { margin: 0.2rem 0 0.6rem 1.3rem; }
+.co-preview p { margin: 0.3rem 0 0.6rem; }
+.co-preview a { color: var(--cub-blue); }
+
+.co-divider { border: 0; border-top: 2px solid var(--tan); margin: 1.4rem 0 0.6rem; }
+.co-divider-note { font-size: 0.8rem; color: var(--text-mid); font-style: italic; margin-bottom: 0.4rem; }
+.co-packing h3 { margin-top: 0.2rem; }
+.co-packing-title { margin: 0.9rem 0 0.2rem !important; padding-bottom: 0.1rem; border-bottom: 1px solid var(--border); }
+.co-packing-item { line-height: 1.45; }
+.co-packing-sub { margin-left: 1.6rem; line-height: 1.35; }
+.co-packing-footer { margin-top: 1rem !important; font-size: 0.85rem; }
+
+/* ── Packing list editor ── */
+.co-help ul { margin: 0.4rem 0 0 1.2rem; font-size: 0.88rem; color: var(--text-mid); line-height: 1.55; }
+.co-help code { background: var(--tan-light); padding: 0.05rem 0.3rem; border-radius: 3px; font-size: 0.82rem; }
+.co-tabs { display: flex; gap: 0.4rem; margin: 0 0 1rem; border-bottom: 2px solid var(--border); }
+.co-tab {
+  background: none; border: none; padding: 0.6rem 1.1rem; font-size: 0.95rem; font-weight: 600;
+  color: var(--text-mid); cursor: pointer; border-bottom: 3px solid transparent; margin-bottom: -2px; font-family: inherit;
+}
+.co-tab.active { color: var(--od-green-dark); border-bottom-color: var(--od-green); }
+.co-badge {
+  display: inline-block; margin-left: 0.5rem; padding: 0.05rem 0.5rem; border-radius: 10px;
+  font-size: 0.7rem; font-weight: 700; background: var(--tan-light); color: var(--tan-dark); vertical-align: middle;
+}
+.co-split { display: grid; grid-template-columns: 250px 1fr; gap: 1.1rem; align-items: start; }
+.co-list { display: flex; flex-direction: column; gap: 0.3rem; }
+.co-list-btn {
+  text-align: left; background: #fff; border: 1px solid var(--border); border-radius: 6px;
+  padding: 0.5rem 0.7rem; font-size: 0.9rem; cursor: pointer; font-family: inherit; color: var(--text-dark);
+}
+.co-list-btn:hover { background: var(--tan-light); }
+.co-list-btn.active { border-color: var(--od-green); background: #EEF3E8; font-weight: 600; }
+.co-btn-danger { background: #fff; color: var(--error); border-color: #E6A99F; }
+.co-btn-danger:hover:not(:disabled) { background: #FBE9E7; }
+.co-field-hint { font-weight: 400; color: var(--text-mid); font-size: 0.75rem; }
+.co-textarea-mono { font-family: "SF Mono", Menlo, Consolas, monospace !important; font-size: 0.85rem !important; }
+@media (max-width: 720px) { .co-split { grid-template-columns: 1fr; } }
+
+.co-settings summary { cursor: pointer; font-weight: 700; color: var(--od-green-dark); }
+.co-settings[open] summary { margin-bottom: 0.6rem; }
+
+@media (max-width: 720px) {
+  .co-grid { grid-template-columns: 1fr 1fr; }
+  .co-span3, .co-span4 { grid-column: span 2; }
+}

@@ -10,5 +10,7 @@ dist/
 .DS_Store
 .claude/
 settings.json
+campout-venues.json
+campout-packing.json
 cache/
 reportids.txt
